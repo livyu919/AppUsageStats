@@ -73,7 +73,7 @@
     [self presentViewController:a animated:YES completion:nil];
 }
 - (void)confirmClear {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"清除近期使用时间？" message:@"今日、本周、本月时长、今日播放时长和今日打开次数将归零，今日分类和应用排行也会清空。保留历史累计，此操作不可撤销。" preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"清除近期使用时间？" message:@"今日、本周、本月时长、今日播放时长、后台时长和今日打开次数将归零，今日分类和应用排行也会清空。保留历史累计，此操作不可撤销。" preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"清除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
         self->_clear.enabled = NO;
@@ -128,8 +128,10 @@
             if ([entry[keyFields[i]] isEqual:keys[i]] && [n isKindOfClass:NSNumber.class] && isfinite(n.doubleValue) && n.doubleValue > 0) _averages[i] += n.doubleValue;
         }
         NSNumber *amount = entry[@"today"];
-        if (![amount isKindOfClass:NSNumber.class] || !isfinite(amount.doubleValue) || amount.doubleValue <= 0) continue;
-        if (![entry[@"dayKey"] isEqual:keys[0]]) continue;
+        if (![entry[@"dayKey"] isEqual:keys[0]] || ![amount isKindOfClass:NSNumber.class] || !isfinite(amount.doubleValue) || amount.doubleValue <= 0) {
+            if (![entry[@"bgDay"] isEqual:keys[0]] || [entry[@"bgToday"] doubleValue] <= 0) continue;
+            amount = @0;
+        }
         times[bid] = amount; _total += amount.doubleValue;
         _categories[[self categoryForID:bid]] += amount.doubleValue;
         if ([entry[@"playDay"] isEqual:keys[0]]) {
@@ -211,7 +213,7 @@ static UIColor *RankColor(NSUInteger rank) {
         [stack addArrangedSubview:title]; [stack addArrangedSubview:amount];
     } else {
         NSString *bid = _ids[path.row];
-        double seconds = [_times[bid] doubleValue], share = seconds / _total;
+        double seconds = [_times[bid] doubleValue], share = _total > 0 ? seconds / _total : 0;
         UILabel *name = UsageLabel([self nameForID:bid], UIFontTextStyleHeadline, UIColor.labelColor);
         NSMutableAttributedString *title = [[NSMutableAttributedString alloc] initWithString:@"●  " attributes:@{NSForegroundColorAttributeName:RankColor(path.row)}];
         [title appendAttributedString:[[NSAttributedString alloc] initWithString:name.text]];
@@ -233,6 +235,8 @@ static UIColor *RankColor(NSUInteger rank) {
         NSInteger opens = [entry[@"openDay"] isEqual:_displayDay] && [count isKindOfClass:NSNumber.class] ? count.integerValue : 0;
         detail = [detail stringByAppendingFormat:@" · 今日打开 %ld 次", (long)opens];
         [text addArrangedSubview:UsageLabel(detail, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
+        double bg = [entry[@"bgDay"] isEqual:_displayDay] ? [entry[@"bgToday"] doubleValue] : 0;
+        [text addArrangedSubview:UsageLabel([NSString stringWithFormat:@"今日后台时长 %@", bg > 0 ? ([_formatter stringFromTimeInterval:bg] ?: @"不足 1 秒") : @"0 秒"], UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
         double play = [_plays[bid] doubleValue];
         if (play > 0) {
             UIImageView *note = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"music.note"]];

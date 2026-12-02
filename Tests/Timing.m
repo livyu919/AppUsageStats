@@ -68,6 +68,14 @@ int main(void) { @autoreleasepool {
         if (![disk[@"A"][@"openToday"] isEqual:@2] || ![disk[@"A"][@"openDay"] isEqual:AUSPeriodKeys(at(72))[0]] || ![disk[@"B"][@"openToday"] isEqual:@1] || disk[@"M"][@"openToday"]) exit(4);
         if (!clearRecent() || ![store[@"A"][@"openToday"] isEqual:@0]) exit(5);
     });
+    reset(12,2,23,59,56); enabled=YES;
+    __block int pid=45;
+    int (^lookup)(NSString *) = ^int(NSString *bid){ return pid; };
+    residenceAt(at(0),0,@"A",lookup); residenceAt(at(2),2,nil,lookup);
+    residenceAt(at(8),8,@"A",lookup);
+    residenceAt(at(10),10,nil,lookup); residenceAt(at(12),12,nil,lookup);
+    pid=46; residenceAt(at(14),14,nil,lookup); residenceAt(at(20),20,nil,lookup);
+    dispatch_sync(writer, ^{ if (![store[@"A"][@"bgToday"] isEqual:@6] || store[@"A"][@"total"]) exit(6); });
     [[NSFileManager defaultManager] removeItemAtPath:@(dir) error:NULL];
     printf("PASS %d persisted counter checks\n",checks); return 0;
 } }

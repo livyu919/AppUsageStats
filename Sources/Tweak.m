@@ -15,6 +15,10 @@
 - (BOOL)isPlaying;
 + (id)applicationProxyForIdentifier:(NSString *)bid;
 - (NSNumber *)genreID;
+- (id)applicationWithBundleIdentifier:(NSString *)identifier;
+- (int)processID;
+- (id)process;
+- (int)pid;
 @end
 
 static os_log_t logger;
@@ -27,7 +31,8 @@ static NSTimeInterval lastTick;
 
 // Writer queue only. Retain dirty data on a transient write failure.
 static NSMutableDictionary *store;
-static void record(NSString *bid, NSDate *from, NSDate *to, BOOL playback, BOOL opened) {
+typedef NS_ENUM(NSInteger, AUSUsageKind) { AUSForeground, AUSPlayback, AUSBackground };
+static void record(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind kind, BOOL opened) {
     dispatch_async(writer, ^{
         if (!store) {
             NSError *error = nil;
@@ -53,7 +58,13 @@ static void record(NSString *bid, NSDate *from, NSDate *to, BOOL playback, BOOL 
             NSDate *end = [midnight earlierDate:to];
             double seconds = [end timeIntervalSinceDate:cursor];
             NSArray *keys = AUSPeriodKeys(cursor);
-            if (playback) {
+            if (kind == AUSBackground) {
+                double prior = [app[@"bgDay"] isEqual:keys[0]] ? [app[@"bgToday"] doubleValue] : 0;
+                app[@"bgDay"] = keys[0]; app[@"bgToday"] = @(prior + seconds);
+                cursor = end;
+                continue;
+            }
+            if (kind == AUSPlayback) {
                 double old = [app[@"playDay"] isEqual:keys[0]] ? [app[@"playToday"] doubleValue] : 0;
                 app[@"playToday"] = @(old + seconds); app[@"playDay"] = keys[0];
                 seconds = 0;
@@ -127,9 +138,46 @@ static void playbackAt(NSDate *now, double tick, NSString *next) {
     if (!player && next) { player=[next copy]; playStart=now; }
     playLast=now; playTick=tick;
 }
+// Track only instances previously seen in the foreground. PID changes end a session.
+static NSMutableDictionary<NSString *,NSNumber *> *residentPIDs;
+static NSMutableDictionary<NSString *,NSDate *> *backgroundStarts;
+static NSDate *residenceLast;
+static double residenceTick;
+static int applicationPID(NSString *bid) {
+    Class cls = NSClassFromString(@"SBApplicationController");
+    id controller = [cls respondsToSelector:@selector(sharedInstance)] ? [cls sharedInstance] : nil;
+    id app = [controller respondsToSelector:@selector(applicationWithBundleIdentifier:)] ? [controller applicationWithBundleIdentifier:bid] : nil;
+    id process = [app respondsToSelector:@selector(process)] ? [app process] : nil;
+    int pid = [process respondsToSelector:@selector(pid)] ? [process pid] : 0;
+    if (pid <= 0 && [app respondsToSelector:@selector(processID)]) pid = [app processID];
+    return pid;
+}
+static void residenceAt(NSDate *now, double tick, NSString *frontID, int (^lookup)(NSString *)) {
+    if (!residentPIDs) { residentPIDs = [NSMutableDictionary new]; backgroundStarts = [NSMutableDictionary new]; }
+    BOOL clockChanged = residenceLast && fabs([now timeIntervalSinceDate:residenceLast] - (tick - residenceTick)) > 2;
+    for (NSString *bid in residentPIDs.allKeys) {
+        BOOL same = enabled && lookup(bid) == residentPIDs[bid].intValue;
+        BOOL foreground = [bid isEqual:frontID];
+        NSDate *since = backgroundStarts[bid];
+        NSDate *end = same && !clockChanged ? now : residenceLast;
+        if (since && (!same || foreground || clockChanged || [now timeIntervalSinceDate:since] >= 60)) {
+            if ([end compare:since] == NSOrderedDescending) record(bid,since,end,AUSBackground,NO);
+            [backgroundStarts removeObjectForKey:bid];
+        }
+        if (!same) [residentPIDs removeObjectForKey:bid];
+        else if (!foreground && !backgroundStarts[bid]) backgroundStarts[bid] = now;
+    }
+    if (enabled && frontID && !residentPIDs[frontID]) {
+        int pid = lookup(frontID);
+        if (pid > 0) residentPIDs[frontID] = @(pid);
+    }
+    residenceLast = now; residenceTick = tick;
+}
 static void sample(void) {
     NSDate *now=NSDate.date; double tick=NSProcessInfo.processInfo.systemUptime;
-    sampleAt(now,tick,enabled ? front() : nil);
+    NSString *frontID = enabled ? front() : nil;
+    sampleAt(now,tick,frontID);
+    residenceAt(now, clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1e9, frontID, ^int(NSString *bid) { return applicationPID(bid); });
     playbackAt(now,tick,enabled ? musicPlayer() : nil);
 }
 // Writer only: commit the replacement before changing the in-memory counters.
@@ -140,7 +188,7 @@ static BOOL clearRecent(void) {
     for (NSString *key in original) {
         if (![original[key] isKindOfClass:NSDictionary.class]) return NO;
         NSMutableDictionary *row = [original[key] mutableCopy];
-        for (NSString *field in @[@"today", @"week", @"month", @"playToday", @"openToday"]) row[field] = @0;
+        for (NSString *field in @[@"today", @"week", @"month", @"playToday", @"openToday", @"bgToday"]) row[field] = @0;
         next[key] = row;
     }
     if (![next writeToFile:AUSStatsPath atomically:YES]) return NO;
@@ -173,6 +221,7 @@ static void aus_init(void) {
             CFPreferencesSetAppValue(CFSTR("PendingReset"), NULL, domain);
             if (!CFPreferencesAppSynchronize(domain)) return;
             sampleAt(NSDate.date, NSProcessInfo.processInfo.systemUptime, nil);
+            [backgroundStarts removeAllObjects];
             sample();
             dispatch_async(writer, ^{ BOOL ok = clearRecent(); notify_post(ok ? "com.test.appusagestats/resetOK" : "com.test.appusagestats/resetFailed"); });
         });
