@@ -18,6 +18,8 @@
 
 @implementation AUSUsageListController {
     UITableView *_table;
+    PSListController *_switchPreferences;
+    PSSpecifier *_enabledSpecifier;
     NSDictionary *_records, *_times, *_plays;
     NSString *_displayDay;
     NSArray<NSString *> *_ids;
@@ -32,7 +34,11 @@
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"使用统计";
+    self.title = @"应用使用记录";
+    _switchPreferences = [NSClassFromString(@"AUSRootListController") new];
+    for (PSSpecifier *item in [_switchPreferences specifiers]) {
+        if ([[item propertyForKey:@"key"] isEqual:@"Enabled"]) { _enabledSpecifier = item; break; }
+    }
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
     _table = [[UITableView alloc] initWithFrame:CGRectMake(0, 0, 0, 0) style:UITableViewStyleInsetGrouped];
     _table.dataSource = self; _table.delegate = self;
@@ -164,15 +170,21 @@ static UILabel *UsageLabel(NSString *text, UIFontTextStyle style, UIColor *color
     label.font = [UIFont preferredFontForTextStyle:style]; label.adjustsFontForContentSizeCategory = YES;
     label.textColor = color; label.numberOfLines = 0; return label;
 }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return _message ? 1 : 3; }
-- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return _message ? 1 : section == 0 ? 3 : section == 1 ? 4 : _ids.count; }
-- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section { if (_message) return nil;
-    if (section == 1) return @"今日 · 分类使用时长";
-    return section == 0 ? @"近期使用时间" : @"使用最多的应用"; }
+- (void)toggleCollection:(UISwitch *)sender {
+    [_switchPreferences setPreferenceValue:@(sender.on) specifier:_enabledSpecifier];
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return _message ? 2 : 4; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+    if (section == 0 || _message) return 1;
+    return section == 1 ? 3 : section == 2 ? 4 : _ids.count;
+}
+- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section { if (_message || section == 0) return nil;
+    if (section == 2) return @"今日 · 分类使用时长";
+    return section == 1 ? @"近期使用时间" : @"使用最多的应用"; }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
     if (_message) return nil;
-    if (section == 0) return @"日均按本周一或本月 1 日至今天的天数计算，含今天。";
-    return section == 2 && !_ids.count ? @"此周期暂无使用记录" : nil;
+    if (section == 1) return @"日均按本周一或本月 1 日至今天的天数计算，含今天。";
+    return section == 3 && !_ids.count ? @"此周期暂无使用记录" : nil;
 }
 static UIColor *RankColor(NSUInteger rank) {
     return @[UIColor.systemIndigoColor, UIColor.systemTealColor, UIColor.systemOrangeColor, UIColor.systemGrayColor][MIN(rank, 3)];
@@ -198,14 +210,24 @@ static UIColor *RankColor(NSUInteger rank) {
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    if (path.section == 0) {
+        cell.textLabel.text = @"统计应用使用时长";
+        UISwitch *toggle = [UISwitch new];
+        toggle.accessibilityLabel = cell.textLabel.text;
+        toggle.enabled = _enabledSpecifier != nil;
+        if (_enabledSpecifier) toggle.on = [[_switchPreferences readPreferenceValue:_enabledSpecifier] boolValue];
+        [toggle addTarget:self action:@selector(toggleCollection:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle;
+        return cell;
+    }
     UIStackView *stack = [UIStackView new]; stack.axis = UILayoutConstraintAxisVertical; stack.spacing = 6;
     stack.translatesAutoresizingMaskIntoConstraints = NO; [cell.contentView addSubview:stack];
     UILayoutGuide *margin = cell.contentView.layoutMarginsGuide;
     [NSLayoutConstraint activateConstraints:@[[stack.leadingAnchor constraintEqualToAnchor:margin.leadingAnchor], [stack.trailingAnchor constraintEqualToAnchor:margin.trailingAnchor], [stack.topAnchor constraintEqualToAnchor:margin.topAnchor constant:4], [stack.bottomAnchor constraintEqualToAnchor:margin.bottomAnchor constant:-4]]];
     if (_message) {
         [stack addArrangedSubview:UsageLabel(_message, UIFontTextStyleBody, UIColor.secondaryLabelColor)];
-    } else if (path.section < 2) {
-        BOOL summary = path.section == 0;
+    } else if (path.section < 3) {
+        BOOL summary = path.section == 1;
         NSArray *titles = summary ? @[@"今日使用时长", @"本周日均", @"本月日均"] : @[@"游戏影音", @"通讯社交", @"系统应用", @"其他"];
         NSTimeInterval value = summary ? _averages[path.row] : _categories[path.row];
         stack.axis = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory) ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;

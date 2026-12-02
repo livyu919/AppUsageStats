@@ -3,7 +3,7 @@
 <plist version="1.0"><dict>
     <key>entry</key><dict>
         <key>bundle</key><string>AppUsageStatsPreferences</string>
-        <key>detail</key><string>AUSRootListController</string>
+        <key>detail</key><string>AUSUsageListController</string>
         <key>cell</key><string>PSLinkCell</string>
         <key>isController</key><true/>
         <key>label</key><string>应用使用统计</string>

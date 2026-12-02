@@ -14,10 +14,5 @@
             <key>defaults</key><string>com.test.appusagestats</string>
             <key>PostNotification</key><string>com.test.appusagestats/settings</string>
         </dict>
-        <dict>
-            <key>cell</key><string>PSLinkCell</string>
-            <key>label</key><string>查看使用统计</string>
-            <key>detail</key><string>AUSUsageListController</string>
-        </dict>
     </array>
 </dict></plist>
