@@ -12,6 +12,10 @@ static NSURL *RegisteredContainer(void) {
     id proxy = [cls respondsToSelector:@selector(applicationProxyForIdentifier:)] ? [cls applicationProxyForIdentifier:NSBundle.mainBundle.bundleIdentifier] : nil;
     return [proxy respondsToSelector:@selector(dataContainerURL)] ? [proxy dataContainerURL] : nil;
 }
+static NSURL *SnapshotURL(NSURL *registered, NSURL *support) {
+    NSURL *dir = registered.isFileURL ? [registered URLByAppendingPathComponent:@"Library/Application Support" isDirectory:YES] : support;
+    return [dir URLByAppendingPathComponent:AUSSnapshotName];
+}
 static NSDictionary *ReadSnapshot(NSURL *file, NSURL *(^container)(void), NSString **failure) {
     NSError *error = nil;
     NSData *bytes = file ? [NSData dataWithContentsOfURL:file options:0 error:&error] : nil;
@@ -92,7 +96,8 @@ static NSDictionary *ReadSnapshot(NSURL *file, NSURL *(^container)(void), NSStri
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *failure = nil;
         NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
-        NSDictionary *stats = ReadSnapshot([support URLByAppendingPathComponent:AUSSnapshotName], ^{ return RegisteredContainer(); }, &failure);
+        NSURL *registered = RegisteredContainer();
+        NSDictionary *stats = ReadSnapshot(SnapshotURL(registered, support), ^{ return registered; }, &failure);
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_reading = NO;
             self->_failure = failure;

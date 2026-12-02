@@ -14,5 +14,8 @@ int main(void) { @autoreleasepool {
     assert(!ReadSnapshot(file, ^NSURL *{return nil;}, &err) && [err hasSuffix:@"无法核对"]);
     err=nil; assert([@{} writeToURL:file atomically:YES]); NSDictionary *empty=ReadSnapshot(file, ^{return root;}, &err); assert(empty && !empty.count && !err);
     NSDictionary *sample=@{@"test":@{@"total":@1,@"today":@1,@"week":@1,@"month":@1}}; assert([sample writeToURL:file atomically:YES]); assert([ReadSnapshot(file, ^{return root;}, &err) isEqual:sample]);
+    NSURL *other=[root URLByAppendingPathComponent:@"other"];
+    assert([ReadSnapshot(SnapshotURL(root,other), ^{return root;}, &err) isEqual:sample]);
+    assert([ReadSnapshot(SnapshotURL(nil,dir), ^NSURL *{return nil;}, &err) isEqual:sample]);
     assert([fm removeItemAtURL:root error:NULL]); puts("PASS viewer diagnostic checks");
 } }
