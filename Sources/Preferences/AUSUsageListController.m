@@ -14,7 +14,6 @@
 
 @implementation AUSUsageListController {
     UITableView *_table;
-    UISegmentedControl *_period;
     NSDictionary *_records, *_times;
     NSArray<NSString *> *_ids;
     NSMutableDictionary *_names;
@@ -26,16 +25,11 @@
     [super viewDidLoad];
     self.title = @"使用统计";
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
-    _period = [[UISegmentedControl alloc] initWithItems:@[@"今日", @"本周", @"本月", @"累计"]];
-    _period.selectedSegmentIndex = 0;
-    [_period addTarget:self action:@selector(updatePeriod) forControlEvents:UIControlEventValueChanged];
     _table = [[UITableView alloc] initWithFrame:CGRectMake(0, 0, 0, 0) style:UITableViewStyleInsetGrouped];
     _table.dataSource = self; _table.delegate = self;
     _table.allowsSelection = NO;
     _table.rowHeight = UITableViewAutomaticDimension;
     _table.estimatedRowHeight = 78;
-    [_period sizeToFit];
-    self.navigationItem.titleView = _period;
     _table.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:_table];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
@@ -59,7 +53,7 @@
     _message = nil;
     if (!data) _message = ([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError) ? @"尚未生成统计文件" : [NSString stringWithFormat:@"设置无法读取统计文件：%@",error.localizedDescription];
     else if (!_records) _message = @"统计文件格式错误";
-    [self updatePeriod];
+    [self updateUsageSummary];
 }
 - (NSUInteger)categoryForID:(NSString *)bid {
     Class cls = NSClassFromString(@"LSApplicationProxy");
@@ -74,9 +68,8 @@
     if (code == 6014 || code == 6011 || code == 6016 || (code >= 7001 && code <= 7019)) return 0;
     return 3;
 }
-- (void)updatePeriod {
-    NSInteger index = MAX(0, _period.selectedSegmentIndex);
-    NSArray *fields = @[@"today", @"week", @"month", @"total"];
+- (void)updateUsageSummary {
+    NSArray *fields = @[@"today", @"week", @"month"];
     NSArray *keyFields = @[@"dayKey", @"weekKey", @"monthKey"];
     NSDate *now = NSDate.date;
     NSArray *keys = AUSPeriodKeys(now);
@@ -92,9 +85,9 @@
             NSNumber *n = entry[fields[i]];
             if ([entry[keyFields[i]] isEqual:keys[i]] && [n isKindOfClass:NSNumber.class] && isfinite(n.doubleValue) && n.doubleValue > 0) _averages[i] += n.doubleValue;
         }
-        NSNumber *amount = entry[fields[index]];
+        NSNumber *amount = entry[@"today"];
         if (![amount isKindOfClass:NSNumber.class] || !isfinite(amount.doubleValue) || amount.doubleValue <= 0) continue;
-        if (index < 3 && ![entry[keyFields[index]] isEqual:keys[index]]) continue;
+        if (![entry[@"dayKey"] isEqual:keys[0]]) continue;
         times[bid] = amount; _total += amount.doubleValue;
         _categories[[self categoryForID:bid]] += amount.doubleValue;
     }
@@ -124,7 +117,7 @@ static UILabel *UsageLabel(NSString *text, UIFontTextStyle style, UIColor *color
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return _message ? 1 : 3; }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return _message ? 1 : section == 0 ? 3 : section == 1 ? 4 : _ids.count; }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section { if (_message) return nil;
-    if (section == 1) return [NSString stringWithFormat:@"%@ · 分类使用时长", [_period titleForSegmentAtIndex:MAX(0, _period.selectedSegmentIndex)]];
+    if (section == 1) return @"今日 · 分类使用时长";
     return section == 0 ? @"近期使用时间" : @"使用最多的应用"; }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
     if (_message) return nil;
