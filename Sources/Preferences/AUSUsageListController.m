@@ -98,6 +98,28 @@ static UILabel *UsageLabel(NSString *text, UIFontTextStyle style, UIColor *color
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return section ? _ids.count : 1; }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section { return section ? @"使用最多的应用" : nil; }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section { return section && !_ids.count ? @"此周期暂无使用记录" : nil; }
+static UIColor *RankColor(NSUInteger rank) {
+    return @[UIColor.systemIndigoColor, UIColor.systemTealColor, UIColor.systemOrangeColor, UIColor.systemGrayColor][MIN(rank, 3)];
+}
+- (UIView *)distributionBar {
+    UIStackView *bar = [UIStackView new];
+    bar.axis = UILayoutConstraintAxisHorizontal;
+    bar.clipsToBounds = YES;
+    bar.layer.cornerRadius = 7;
+    [bar.heightAnchor constraintEqualToConstant:14].active = YES;
+    NSUInteger count = MIN(_ids.count, 4);
+    for (NSUInteger index = 0; index < count; index++) {
+        UIView *segment = [UIView new];
+        segment.backgroundColor = RankColor(index);
+        [bar addArrangedSubview:segment];
+        // The last segment takes the remaining width, including all lower ranks.
+        if (index + 1 < count) {
+            CGFloat fraction = [_times[_ids[index]] doubleValue] / _total;
+            [segment.widthAnchor constraintEqualToAnchor:bar.widthAnchor multiplier:fraction].active = YES;
+        }
+    }
+    return bar;
+}
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIStackView *stack = [UIStackView new]; stack.axis = UILayoutConstraintAxisVertical; stack.spacing = 6;
@@ -109,16 +131,20 @@ static UILabel *UsageLabel(NSString *text, UIFontTextStyle style, UIColor *color
     } else if (!path.section) {
         [stack addArrangedSubview:UsageLabel(@"总使用时长", UIFontTextStyleSubheadline, UIColor.secondaryLabelColor)];
         [stack addArrangedSubview:UsageLabel([_formatter stringFromTimeInterval:_total] ?: @"0 秒", UIFontTextStyleLargeTitle, UIColor.labelColor)];
-        [stack addArrangedSubview:UsageLabel([NSString stringWithFormat:@"%lu 个应用", (unsigned long)_ids.count], UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
+        if (_ids.count) [stack addArrangedSubview:[self distributionBar]];
+        NSString *caption = [NSString stringWithFormat:@"%lu 个应用%@", (unsigned long)_ids.count, _ids.count > 3 ? @" · 灰色为其余应用" : @""];
+        [stack addArrangedSubview:UsageLabel(caption, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
     } else {
         NSString *bid = _ids[path.row];
         double seconds = [_times[bid] doubleValue], share = seconds / _total;
-        [stack addArrangedSubview:UsageLabel([self nameForID:bid], UIFontTextStyleHeadline, UIColor.labelColor)];
+        UILabel *name = UsageLabel([self nameForID:bid], UIFontTextStyleHeadline, UIColor.labelColor);
+        NSMutableAttributedString *title = [[NSMutableAttributedString alloc] initWithString:@"●  " attributes:@{NSForegroundColorAttributeName:RankColor(path.row)}];
+        [title appendAttributedString:[[NSAttributedString alloc] initWithString:name.text]];
+        name.accessibilityLabel = name.text;
+        name.attributedText = title;
+        [stack addArrangedSubview:name];
         NSString *detail = [NSString stringWithFormat:@"%@ · %@", [_formatter stringFromTimeInterval:seconds] ?: @"0 秒", [NSNumberFormatter localizedStringFromNumber:@(share) numberStyle:NSNumberFormatterPercentStyle]];
         [stack addArrangedSubview:UsageLabel(detail, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
-        UIProgressView *bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-        bar.progress = share; bar.progressTintColor = UIColor.systemIndigoColor; bar.trackTintColor = UIColor.tertiarySystemFillColor;
-        bar.isAccessibilityElement = NO; [stack addArrangedSubview:bar];
     }
     return cell;
 }
