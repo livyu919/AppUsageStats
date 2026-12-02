@@ -76,6 +76,13 @@ int main(void) { @autoreleasepool {
     residenceAt(at(10),10,nil,lookup); residenceAt(at(12),12,nil,lookup);
     pid=46; residenceAt(at(14),14,nil,lookup); residenceAt(at(20),20,nil,lookup);
     dispatch_sync(writer, ^{ if (![store[@"A"][@"bgToday"] isEqual:@6] || store[@"A"][@"total"]) exit(6); });
+    reset(12,2,10,0,0); pid=getpid();
+    residenceAt(at(0),0,@"A",lookup); residenceAt(at(2),2,nil,lookup);
+    residenceAt(at(62),62,nil,lookup);
+    dispatch_sync(writer, ^{ if (!store[@"A"][@"bgAnchor"] || ![store[@"A"][@"bgToday"] isEqual:@60]) exit(7); store=nil; });
+    residentPIDs=nil; residenceLast=nil;
+    residenceAt(at(362),362,nil,lookup); residenceAt(at(364),364,@"A",lookup);
+    dispatch_sync(writer, ^{ if (store[@"A"][@"bgAnchor"] || ![store[@"A"][@"bgToday"] isEqual:@362]) exit(8); });
     [[NSFileManager defaultManager] removeItemAtPath:@(dir) error:NULL];
     printf("PASS %d persisted counter checks\n",checks); return 0;
 } }

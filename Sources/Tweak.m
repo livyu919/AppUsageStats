@@ -3,6 +3,8 @@
 #import <notify.h>
 #import <sys/event.h>
 #import <unistd.h>
+#import <sys/sysctl.h>
+#import <mach/mach_time.h>
 #import "AUSShared.h"
 #ifndef AUSStatsPath
 #define AUSStatsPath @"/var/mobile/Library/Preferences/com.appusage.stats.plist"
@@ -37,7 +39,7 @@ static NSTimeInterval lastTick;
 // Writer queue only. Retain dirty data on a transient write failure.
 static NSMutableDictionary *store;
 typedef NS_ENUM(NSInteger, AUSUsageKind) { AUSForeground, AUSPlayback, AUSBackground, AUSMemoryExit };
-static void record(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind kind, BOOL opened) {
+static void recordWithAnchor(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind kind, BOOL opened, NSDictionary *anchor) {
     dispatch_async(writer, ^{
         if (!store) {
             NSError *error = nil;
@@ -94,9 +96,14 @@ static void record(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind kind, B
             app[@"total"] = @(([app[@"total"] isKindOfClass:NSNumber.class] ? [app[@"total"] doubleValue] : 0) + seconds);
             cursor = end;
         }
+        if (kind == AUSBackground) app[@"bgAnchor"] = anchor;
         store[bid] = app;
         if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save statistics");
     });
+}
+
+static void record(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind kind, BOOL opened) {
+    recordWithAnchor(bid, from, to, kind, opened, nil);
 }
 
 // Main queue only. Stop rather than count through lock, sleep or a clock adjustment.
@@ -198,8 +205,43 @@ static int applicationPID(NSString *bid) {
     id handle = predicate ? [handles handleForPredicate:predicate error:NULL] : nil;
     return [handle respondsToSelector:@selector(pid)] ? [handle pid] : 0;
 }
+static NSNumber *processBirth(int pid) {
+    int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
+    struct kinfo_proc info = {0};
+    size_t size = sizeof(info);
+    if (pid <= 0 || sysctl(mib, 4, &info, &size, NULL, 0) || size != sizeof(info)) return nil;
+    struct timeval birth = info.kp_proc.p_starttime;
+    return birth.tv_sec > 0 ? @((int64_t)birth.tv_sec * 1000000 + birth.tv_usec) : nil;
+}
+static NSDictionary *backgroundAnchor(int pid, NSDate *now, double tick) {
+    NSNumber *birth = processBirth(pid);
+    return birth ? @{@"pid":@(pid), @"birth":birth, @"date":now, @"tick":@(tick)} : nil;
+}
+static void restoreResidence(NSDate *now, double tick) {
+    NSDictionary *rows = [NSDictionary dictionaryWithContentsOfFile:AUSStatsPath];
+    for (NSString *bid in rows) {
+        NSDictionary *row = rows[bid];
+        if (![row isKindOfClass:NSDictionary.class]) continue;
+        NSDictionary *anchor = row[@"bgAnchor"];
+        if (![anchor isKindOfClass:NSDictionary.class]) continue;
+        NSDate *date = anchor[@"date"];
+        NSNumber *pid = anchor[@"pid"], *savedTick = anchor[@"tick"];
+        if (enabled && [pid isKindOfClass:NSNumber.class] && [date isKindOfClass:NSDate.class] &&
+            [savedTick isKindOfClass:NSNumber.class] && tick >= savedTick.doubleValue &&
+            fabs([now timeIntervalSinceDate:date] - (tick - savedTick.doubleValue)) <= 2 &&
+            [processBirth(pid.intValue) isEqual:anchor[@"birth"]]) {
+            residentPIDs[bid] = pid;
+            backgroundStarts[bid] = date;
+        } else recordWithAnchor(bid, now, now, AUSBackground, NO, nil);
+    }
+    residenceLast = now; residenceTick = tick;
+}
 static void residenceAt(NSDate *now, double tick, NSString *frontID, int (^lookup)(NSString *)) {
-    if (!residentPIDs) { residentPIDs = [NSMutableDictionary new]; backgroundStarts = [NSMutableDictionary new]; }
+    if (!residentPIDs) {
+        residentPIDs = [NSMutableDictionary new];
+        backgroundStarts = [NSMutableDictionary new];
+        restoreResidence(now, tick);
+    }
     BOOL clockChanged = residenceLast && fabs([now timeIntervalSinceDate:residenceLast] - (tick - residenceTick)) > 2;
     for (NSString *bid in residentPIDs.allKeys) {
         BOOL same = enabled && lookup(bid) == residentPIDs[bid].intValue;
@@ -207,12 +249,13 @@ static void residenceAt(NSDate *now, double tick, NSString *frontID, int (^looku
         checkBackgroundExit(bid, residentPIDs[bid].intValue, same && !foreground, now);
         NSDate *since = backgroundStarts[bid];
         NSDate *end = same && !clockChanged ? now : residenceLast;
-        if (since && (!same || foreground || clockChanged || [now timeIntervalSinceDate:since] >= 60)) {
-            if ([end compare:since] == NSOrderedDescending) record(bid,since,end,AUSBackground,NO);
-            [backgroundStarts removeObjectForKey:bid];
+        BOOL active = same && !foreground;
+        if ((since && (!active || clockChanged || [now timeIntervalSinceDate:since] >= 60)) || (!since && active)) {
+            NSDictionary *anchor = active ? backgroundAnchor(residentPIDs[bid].intValue, now, tick) : nil;
+            recordWithAnchor(bid, since ?: now, since ? end : now, AUSBackground, NO, anchor);
+            backgroundStarts[bid] = active ? now : nil;
         }
         if (!same) [residentPIDs removeObjectForKey:bid];
-        else if (!foreground && !backgroundStarts[bid]) backgroundStarts[bid] = now;
     }
     if (enabled && frontID && !residentPIDs[frontID]) {
         int pid = lookup(frontID);
@@ -223,7 +266,10 @@ static void residenceAt(NSDate *now, double tick, NSString *frontID, int (^looku
 static void sampleApplications(NSDate *now, double tick) {
     NSString *frontID = enabled ? front() : nil;
     sampleAt(now,tick,frontID);
-    residenceAt(now, clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1e9, frontID, ^int(NSString *bid) { return applicationPID(bid); });
+    static mach_timebase_info_data_t scale;
+    if (!scale.denom) mach_timebase_info(&scale);
+    double continuous = (double)mach_continuous_time() * scale.numer / scale.denom / 1e9;
+    residenceAt(now, continuous, frontID, ^int(NSString *bid) { return applicationPID(bid); });
 }
 static void sample(void) {
     NSDate *now = NSDate.date;
