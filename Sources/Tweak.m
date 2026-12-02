@@ -1,0 +1,105 @@
+#import <UIKit/UIKit.h>
+#import <os/log.h>
+#import <notify.h>
+#import "AUSShared.h"
+
+@interface NSObject (AUSSpringBoard)
++ (id)sharedInstance;
+- (BOOL)isUILocked;
+- (id)_accessibilityFrontMostApplication;
+- (NSString *)bundleIdentifier;
+@end
+
+static os_log_t logger;
+static dispatch_queue_t writer;
+static dispatch_source_t timer;
+static BOOL enabled;
+static NSString *current;
+static NSDate *start;
+static NSTimeInterval lastTick;
+
+// Writer queue only. Retain dirty data on a transient write failure.
+static NSMutableDictionary *store;
+static void record(NSString *bid, NSDate *from, NSDate *to) {
+    dispatch_async(writer, ^{
+        if (!store) {
+            NSError *error = nil;
+            NSData *data = [NSData dataWithContentsOfURL:[NSURL fileURLWithPath:AUSStatsPath] options:0 error:&error];
+            if (data) {
+                id root = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListMutableContainers format:NULL error:&error];
+                if ([root isKindOfClass:NSDictionary.class]) store = [root mutableCopy];
+            } else if ([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError) store = [NSMutableDictionary new];
+            if (!store) { os_log_error(logger,"Cannot read statistics; preserving file"); return; }
+        }
+        NSMutableDictionary *app = [store[bid] isKindOfClass:NSDictionary.class] ? [store[bid] mutableCopy] : [NSMutableDictionary new];
+        NSCalendar *calendar = AUSCalendar();
+        for (NSDate *cursor = from; [cursor compare:to] == NSOrderedAscending;) {
+            NSDate *midnight = [calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:[calendar startOfDayForDate:cursor] options:0];
+            if (!midnight || [midnight compare:cursor] != NSOrderedDescending) return;
+            NSDate *end = [midnight earlierDate:to];
+            double seconds = [end timeIntervalSinceDate:cursor];
+            NSArray *keys = AUSPeriodKeys(cursor);
+            for (NSUInteger i=0; i<3; ++i) {
+                NSString *period = (@[@"dayKey",@"weekKey",@"monthKey"])[i];
+                NSString *amount = (@[@"today",@"week",@"month"])[i];
+                BOOL same = [app[period] isEqual:keys[i]];
+                if (!app[period]) { // Preserve counters from the original schema when current.
+                    NSNumber *stamp = app[(@[@"lastResetDay",@"lastResetWeek",@"lastResetMonth"])[i]];
+                    if ([stamp isKindOfClass:NSNumber.class]) same = [AUSPeriodKeys([NSDate dateWithTimeIntervalSince1970:stamp.doubleValue])[i] isEqual:keys[i]];
+                }
+                app[amount] = @((same && [app[amount] isKindOfClass:NSNumber.class] ? [app[amount] doubleValue] : 0) + seconds);
+                app[period] = keys[i];
+            }
+            app[@"total"] = @(([app[@"total"] isKindOfClass:NSNumber.class] ? [app[@"total"] doubleValue] : 0) + seconds);
+            cursor = end;
+        }
+        store[bid] = app;
+        if ([store writeToFile:AUSStatsPath atomically:YES]) notify_post("com.test.appusagestats/changed");
+        else os_log_error(logger,"Cannot save statistics");
+    });
+}
+
+// Main queue only. Stop rather than count through lock, sleep or a clock adjustment.
+static NSString *front(void) {
+    Class lock = NSClassFromString(@"SBLockScreenManager");
+    id manager = [lock respondsToSelector:@selector(sharedInstance)] ? [lock sharedInstance] : nil;
+    if (![manager respondsToSelector:@selector(isUILocked)] || [manager isUILocked]) return nil;
+    UIApplication *sb = UIApplication.sharedApplication;
+    id app = [sb respondsToSelector:@selector(_accessibilityFrontMostApplication)] ? [sb _accessibilityFrontMostApplication] : nil;
+    NSString *bid = [app respondsToSelector:@selector(bundleIdentifier)] ? [app bundleIdentifier] : nil;
+    return bid.length && ![bid isEqual:@"com.apple.springboard"] ? bid : nil;
+}
+static NSDate *previous;
+static void sample(void) {
+    NSDate *now = NSDate.date;
+    NSTimeInterval tick = NSProcessInfo.processInfo.systemUptime;
+    NSString *next = enabled ? front() : nil;
+    double elapsed = tick-lastTick;
+    BOOL gap = previous && (elapsed>5 || fabs([now timeIntervalSinceDate:previous]-elapsed)>1);
+    if (current && (gap || ![next isEqual:current] || [now timeIntervalSinceDate:start]>=60)) {
+        record(current,start,gap ? previous : now);
+        current=nil; start=nil;
+    }
+    if (!current && next) { current=[next copy]; start=now; }
+    previous=now; lastTick=tick;
+}
+static void readSetting(void) {
+    CFPreferencesAppSynchronize(CFSTR("com.test.appusagestats"));
+    Boolean found=false;
+    BOOL value=CFPreferencesGetAppBooleanValue(CFSTR("Enabled"),CFSTR("com.test.appusagestats"),&found);
+    enabled=!found || value;
+    sample();
+    dispatch_source_set_timer(timer, enabled ? dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC) : DISPATCH_TIME_FOREVER, 2*NSEC_PER_SEC,NSEC_PER_SEC/4);
+}
+__attribute__((constructor)) static void aus_init(void) {
+    logger=os_log_create(APELIN_PACKAGE_ID,"tweak");
+    os_log(logger,"ApelinLoaded: %{public}s",APELIN_BUILD_ID);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        writer=dispatch_queue_create("com.test.appusagestats.writer",DISPATCH_QUEUE_SERIAL);
+        timer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
+        dispatch_source_set_event_handler(timer, ^{ sample(); });
+        static int token;
+        notify_register_dispatch("com.test.appusagestats/settings", &token, dispatch_get_main_queue(), ^(int t){ (void)t; readSetting(); });
+        readSetting(); dispatch_resume(timer);
+    });
+}
