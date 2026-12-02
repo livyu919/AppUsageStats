@@ -38,6 +38,38 @@ static NSTimeInterval lastTick;
 
 // Writer queue only. Retain dirty data on a transient write failure.
 static NSMutableDictionary *store;
+static NSString *const AUSLeaders = @"__dailyLeaders";
+
+// Writer queue only. Each day keeps just its leader, using the foreground
+// counter already maintained for each application. Ties have a stable order.
+static void considerLeader(NSMutableDictionary *days, NSString *day, NSString *bid, NSNumber *seconds) {
+    if (![seconds isKindOfClass:NSNumber.class] || !isfinite(seconds.doubleValue) || seconds.doubleValue <= 0) return;
+    NSDictionary *old = days[day];
+    double best = [old[@"seconds"] doubleValue];
+    if (seconds.doubleValue > best || (seconds.doubleValue == best && [bid compare:old[@"bid"]] == NSOrderedAscending))
+        days[day] = @{@"bid":bid, @"seconds":seconds};
+}
+static BOOL prepareLeaders(NSMutableDictionary *root, NSArray *keys) {
+    if ([root[AUSLeaders][@"month"] isEqual:keys[2]]) return NO;
+    NSMutableDictionary *days = [NSMutableDictionary new];
+    // Existing counters can reliably seed today on upgrade.
+    for (NSString *bid in root) {
+        NSDictionary *row = root[bid];
+        if ([row isKindOfClass:NSDictionary.class] && [row[@"dayKey"] isEqual:keys[0]])
+            considerLeader(days, keys[0], bid, row[@"today"]);
+    }
+    root[AUSLeaders] = @{@"month":keys[2], @"days":days};
+    return YES;
+}
+static void maintainLeaders(void) {
+    dispatch_async(writer, ^{
+        NSMutableDictionary *root = store ?: [NSMutableDictionary dictionaryWithContentsOfFile:AUSStatsPath];
+        if (root && prepareLeaders(root, AUSPeriodKeys(NSDate.date))) {
+            store = root;
+            if (![root writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot rotate daily leaders");
+        }
+    });
+}
 typedef NS_ENUM(NSInteger, AUSUsageKind) { AUSForeground, AUSPlayback, AUSBackground, AUSMemoryExit };
 static void recordWithAnchor(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind kind, BOOL opened, NSDictionary *anchor) {
     dispatch_async(writer, ^{
@@ -64,6 +96,8 @@ static void recordWithAnchor(NSString *bid, NSDate *from, NSDate *to, AUSUsageKi
             app[@"openDay"] = day;
             app[@"openToday"] = @(prior + 1);
         }
+        NSArray *historyKeys = kind == AUSForeground ? AUSPeriodKeys(to) : nil;
+        if (historyKeys) prepareLeaders(store, historyKeys);
         NSCalendar *calendar = AUSCalendar();
         for (NSDate *cursor = from; [cursor compare:to] == NSOrderedAscending;) {
             NSDate *midnight = [calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:[calendar startOfDayForDate:cursor] options:0];
@@ -92,6 +126,11 @@ static void recordWithAnchor(NSString *bid, NSDate *from, NSDate *to, AUSUsageKi
                 }
                 app[amount] = @((same && [app[amount] isKindOfClass:NSNumber.class] ? [app[amount] doubleValue] : 0) + seconds);
                 app[period] = keys[i];
+            }
+            if (historyKeys && [keys[2] isEqual:historyKeys[2]]) {
+                NSMutableDictionary *days = [store[AUSLeaders][@"days"] mutableCopy];
+                considerLeader(days, keys[0], bid, app[@"today"]);
+                store[AUSLeaders] = @{@"month":keys[2], @"days":days};
             }
             app[@"total"] = @(([app[@"total"] isKindOfClass:NSNumber.class] ? [app[@"total"] doubleValue] : 0) + seconds);
             cursor = end;
@@ -284,6 +323,14 @@ static BOOL clearRecent(void) {
     NSMutableDictionary *next = [original mutableCopy];
     for (NSString *key in original) {
         if (![original[key] isKindOfClass:NSDictionary.class]) return NO;
+        if ([key isEqual:AUSLeaders]) {
+            NSMutableDictionary *history = [original[key] mutableCopy];
+            NSMutableDictionary *days = [history[@"days"] mutableCopy];
+            [days removeObjectForKey:AUSPeriodKeys(NSDate.date)[0]];
+            if (days) history[@"days"] = days;
+            next[key] = history;
+            continue;
+        }
         NSMutableDictionary *row = [original[key] mutableCopy];
         for (NSString *field in @[@"today", @"week", @"month", @"playToday", @"openToday", @"bgToday", @"killToday"]) row[field] = @0;
         next[key] = row;
@@ -329,6 +376,8 @@ static void aus_init(void) {
             dispatch_async(writer, ^{ BOOL ok = clearRecent(); notify_post(ok ? "com.test.appusagestats/resetOK" : "com.test.appusagestats/resetFailed"); });
         });
         notify_register_dispatch("com.test.appusagestats/settings", &token, dispatch_get_main_queue(), ^(int t){ (void)t; readSetting(); });
+        maintainLeaders();
+        [NSNotificationCenter.defaultCenter addObserverForName:NSCalendarDayChangedNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) { maintainLeaders(); }];
         readSetting(); dispatch_resume(timer);
     });
 }

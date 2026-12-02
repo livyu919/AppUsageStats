@@ -13,6 +13,114 @@
 - (NSNumber *)genreID;
 @end
 
+static NSString *const AUSLeadersKey = @"__dailyLeaders";
+static NSString *const AUSStatsFile = @"/var/mobile/Library/Preferences/com.appusage.stats.plist";
+
+static NSString *AUSAppName(NSString *bid) {
+    Class cls = NSClassFromString(@"LSApplicationProxy");
+    id app = [cls respondsToSelector:@selector(applicationProxyForIdentifier:)] ? [cls applicationProxyForIdentifier:bid] : nil;
+    NSString *name = [app respondsToSelector:@selector(localizedName)] ? [app localizedName] : nil;
+    return name.length ? name : bid;
+}
+
+@interface AUSLeaderHistoryController : UITableViewController
+@end
+
+@implementation AUSLeaderHistoryController {
+    NSDictionary *_days;
+    NSString *_month;
+    NSInteger _today, _currentWeek;
+    NSMutableIndexSet *_expandedWeeks;
+    NSDateComponentsFormatter *_duration;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"每日冠军历史";
+    _expandedWeeks = [NSMutableIndexSet indexSet];
+    _duration = [NSDateComponentsFormatter new];
+    _duration.allowedUnits = NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond;
+    _duration.unitsStyle = NSDateComponentsFormatterUnitsStyleAbbreviated;
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(reloadHistory)];
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    for (NSString *event in @[UIApplicationDidBecomeActiveNotification, UIApplicationSignificantTimeChangeNotification]) {
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(timeChanged:) name:event object:nil];
+    }
+    [self reloadHistory];
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    [NSNotificationCenter.defaultCenter removeObserver:self name:UIApplicationDidBecomeActiveNotification object:nil];
+    [NSNotificationCenter.defaultCenter removeObserver:self name:UIApplicationSignificantTimeChangeNotification object:nil];
+}
+- (void)timeChanged:(NSNotification *)notification { [self reloadHistory]; }
+- (void)reloadHistory {
+    NSDate *now = NSDate.date;
+    NSString *month = AUSPeriodKeys(now)[2];
+    if (![_month isEqual:month]) [_expandedWeeks removeAllIndexes];
+    _month = month;
+    _today = [AUSCalendar() component:NSCalendarUnitDay fromDate:now];
+    _currentWeek = (_today - 1) / 7;
+    NSDictionary *root = [NSDictionary dictionaryWithContentsOfFile:AUSStatsFile];
+    NSDictionary *history = root[AUSLeadersKey];
+    _days = nil;
+    if ([history isKindOfClass:NSDictionary.class] && [history[@"month"] isEqual:month] && [history[@"days"] isKindOfClass:NSDictionary.class]) {
+        _days = history[@"days"];
+    }
+    [self.tableView reloadData];
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return _currentWeek + 1; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+    if (!section) return _today - 7 * _currentWeek;
+    return [_expandedWeeks containsIndex:_currentWeek - section] ? 8 : 1;
+}
+- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
+    return section == 0 ? [NSString stringWithFormat:@"%@ · 本周", _month] : nil;
+}
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+    UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"leader"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"leader"];
+    UIListContentConfiguration *content = [cell defaultContentConfiguration];
+    NSInteger week = _currentWeek - path.section;
+    BOOL toggle = path.section > 0 && path.row == 0;
+    cell.selectionStyle = toggle ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+    cell.accessibilityTraits = toggle ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
+    if (toggle) {
+        BOOL expanded = [_expandedWeeks containsIndex:week];
+        content.text = [NSString stringWithFormat:@"第 %ld 周 · %ld–%ld 日", (long)week + 1, (long)week * 7 + 1, (long)(week + 1) * 7];
+        content.image = [UIImage systemImageNamed:expanded ? @"chevron.down" : @"chevron.right"];
+        cell.accessibilityValue = expanded ? @"已展开" : @"已折叠";
+    } else {
+        NSInteger day = path.section ? 7 * (week + 1) - (path.row - 1) : _today - path.row;
+        NSString *date = [NSString stringWithFormat:@"%@-%02ld", _month, (long)day];
+        NSDictionary *entry = _days[date];
+        content.text = date;
+        content.secondaryText = @"暂无冠军记录";
+        cell.accessibilityValue = nil;
+        if ([entry isKindOfClass:NSDictionary.class]) {
+            NSString *bid = entry[@"bid"];
+            NSNumber *seconds = entry[@"seconds"];
+            if ([bid isKindOfClass:NSString.class] && bid.length && [seconds isKindOfClass:NSNumber.class] && isfinite(seconds.doubleValue) && seconds.doubleValue > 0) {
+                NSString *time = seconds.doubleValue < 1 ? @"不足 1 秒" : [_duration stringFromTimeInterval:seconds.doubleValue];
+                content.secondaryText = [NSString stringWithFormat:@"%@ · 前台 %@", AUSAppName(bid), time];
+            }
+        }
+    }
+    cell.contentConfiguration = content;
+    return cell;
+}
+- (NSIndexPath *)tableView:(UITableView *)table willSelectRowAtIndexPath:(NSIndexPath *)path {
+    return path.section > 0 && path.row == 0 ? path : nil;
+}
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
+    NSUInteger week = _currentWeek - path.section;
+    if ([_expandedWeeks containsIndex:week]) [_expandedWeeks removeIndex:week];
+    else [_expandedWeeks addIndex:week];
+    [table reloadSections:[NSIndexSet indexSetWithIndex:path.section] withRowAnimation:UITableViewRowAnimationAutomatic];
+}
+@end
+
 @interface AUSUsageListController : PSViewController <UITableViewDataSource, UITableViewDelegate>
 @end
 
@@ -42,7 +150,6 @@
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
     _table = [[UITableView alloc] initWithFrame:CGRectMake(0, 0, 0, 0) style:UITableViewStyleInsetGrouped];
     _table.dataSource = self; _table.delegate = self;
-    _table.allowsSelection = NO;
     _table.rowHeight = UITableViewAutomaticDimension;
     _table.estimatedRowHeight = 78;
     _table.translatesAutoresizingMaskIntoConstraints = NO;
@@ -93,7 +200,7 @@
 }
 - (void)reloadUsage {
     NSError *error = nil;
-    NSData *data = [NSData dataWithContentsOfFile:@"/var/mobile/Library/Preferences/com.appusage.stats.plist" options:0 error:&error];
+    NSData *data = [NSData dataWithContentsOfFile:AUSStatsFile options:0 error:&error];
     id root = data ? [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:&error] : nil;
     _records = [root isKindOfClass:NSDictionary.class] ? root : nil;
     _message = nil;
@@ -127,6 +234,7 @@
     NSMutableDictionary *plays = [NSMutableDictionary dictionary];
     _total = 0;
     for (NSString *bid in _records) {
+        if ([bid isEqual:AUSLeadersKey]) continue;
         NSDictionary *entry = _records[bid];
         if (![entry isKindOfClass:NSDictionary.class]) continue;
         for (NSUInteger i = 0; i < 3; i++) {
@@ -158,10 +266,7 @@
 }
 - (NSString *)nameForID:(NSString *)bid {
     if (!_names[bid]) {
-        Class cls = NSClassFromString(@"LSApplicationProxy");
-        id app = [cls respondsToSelector:@selector(applicationProxyForIdentifier:)] ? [cls applicationProxyForIdentifier:bid] : nil;
-        NSString *name = [app respondsToSelector:@selector(localizedName)] ? [app localizedName] : nil;
-        _names[bid] = name.length ? name : bid;
+        _names[bid] = AUSAppName(bid);
     }
     return _names[bid];
 }
@@ -175,7 +280,8 @@ static UILabel *UsageLabel(NSString *text, UIFontTextStyle style, UIColor *color
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return _message ? 2 : 4; }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-    if (section == 0 || _message) return 1;
+    if (section == 0) return 2;
+    if (_message) return 1;
     return section == 1 ? 5 : section == 2 ? 4 : _ids.count;
 }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section { if (_message || section == 0) return nil;
@@ -208,8 +314,22 @@ static UIColor *RankColor(NSUInteger rank) {
     }
     return bar;
 }
+- (NSIndexPath *)tableView:(UITableView *)table willSelectRowAtIndexPath:(NSIndexPath *)path {
+    return path.section == 0 && path.row == 1 ? path : nil;
+}
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
+    [table deselectRowAtIndexPath:path animated:YES];
+    AUSLeaderHistoryController *history = [[AUSLeaderHistoryController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    [self.navigationController pushViewController:history animated:YES];
+}
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    if (path.section == 0 && path.row == 1) {
+        cell.textLabel.text = @"每日冠军历史";
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
+    }
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
     if (path.section == 0) {
         cell.textLabel.text = @"统计应用使用时长";
         UISwitch *toggle = [UISwitch new];

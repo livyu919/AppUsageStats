@@ -83,6 +83,21 @@ int main(void) { @autoreleasepool {
     residentPIDs=nil; residenceLast=nil;
     residenceAt(at(362),362,nil,lookup); residenceAt(at(364),364,@"A",lookup);
     dispatch_sync(writer, ^{ if (store[@"A"][@"bgAnchor"] || ![store[@"A"][@"bgToday"] isEqual:@362]) exit(8); });
+    reset(12,7,23,59,50);
+    record(@"A",at(0),at(5),AUSForeground,NO);
+    record(@"B",at(5),at(16),AUSForeground,NO);
+    record(@"C",at(16),at(24),AUSForeground,NO);
+    record(@"D",at(0),at(40),AUSBackground,NO);
+    dispatch_sync(writer, ^{
+        NSDictionary *days = [NSDictionary dictionaryWithContentsOfFile:fixture][AUSLeaders][@"days"];
+        if (![days[@"2026-12-07"] isEqual:@{@"bid":@"A",@"seconds":@5}] || ![days[@"2026-12-08"] isEqual:@{@"bid":@"C",@"seconds":@8}]) exit(9);
+    });
+    base=[AUSCalendar() dateWithEra:1 year:2026 month:12 day:31 hour:23 minute:59 second:58 nanosecond:0];
+    record(@"B",at(0),at(5),AUSForeground,NO);
+    dispatch_sync(writer, ^{
+        NSDictionary *history = [NSDictionary dictionaryWithContentsOfFile:fixture][AUSLeaders];
+        if (![history[@"month"] isEqual:@"2027-01"] || ![history[@"days"] isEqual:@{@"2027-01-01":@{@"bid":@"B",@"seconds":@3}}]) exit(10);
+    });
     [[NSFileManager defaultManager] removeItemAtPath:@(dir) error:NULL];
     printf("PASS %d persisted counter checks\n",checks); return 0;
 } }
