@@ -1,0 +1,45 @@
+#import "../Sources/AUSShared.h"
+#import <notify.h>
+#include <stdlib.h>
+#include <stdio.h>
+#define AUS_OFFLINE_TEST 1
+#define APELIN_BUILD_ID "offline"
+#define APELIN_PACKAGE_ID "com.test.appusagestats.offline"
+static NSString *fixture;
+#undef AUSStatsPath
+#define AUSStatsPath fixture
+#define notify_post(name) ((void)0)
+#import "../Sources/Tweak.m"
+static int checks;
+static NSDate *base;
+static NSDate *at(double t) { return [base dateByAddingTimeInterval:t]; }
+static void point(double t, NSString *app) { sampleAt(at(t),t,app); }
+static void reset(int month,int day,int hour,int minute,int second) {
+    current=nil; start=nil; previous=nil; lastTick=0;
+    dispatch_sync(writer, ^{store=nil;});
+    [[NSFileManager defaultManager] removeItemAtPath:fixture error:nil];
+    base=[AUSCalendar() dateWithEra:1 year:2026 month:month day:day hour:hour minute:minute second:second nanosecond:0];
+}
+static void expect(NSString *bid,int d,int w,int m,int all) {
+    dispatch_sync(writer, ^{});
+    NSDictionary *row=[NSDictionary dictionaryWithContentsOfFile:fixture][bid];
+    NSArray *actual=[row objectsForKeys:@[@"today",@"week",@"month",@"total"] notFoundMarker:NSNull.null];
+    if (![actual isEqual:@[@(d),@(w),@(m),@(all)]]) { NSLog(@"FAIL %d %@: %@",checks+1,bid,actual); exit(1); }
+    ++checks;
+}
+int main(void) { @autoreleasepool {
+    char dir[]="./aus-fixture-XXXXXX"; if (!mkdtemp(dir)) return 2;
+    fixture=[@(dir) stringByAppendingPathComponent:@"sample.plist"];
+    writer=dispatch_queue_create("aus.offline",DISPATCH_QUEUE_SERIAL);
+    logger=os_log_create(APELIN_PACKAGE_ID,"test");
+    [NSTimeZone setDefaultTimeZone:[NSTimeZone timeZoneWithName:@"Asia/Shanghai"]];
+    reset(12,2,10,0,0); point(0,@"A"); point(2,@"A"); point(4,nil); expect(@"A",4,4,4,4);
+    reset(12,2,23,59,58); point(0,@"A"); point(4,nil); expect(@"A",2,4,4,4);
+    reset(12,6,23,59,58); point(0,@"A"); point(4,nil); expect(@"A",2,2,4,4);
+    reset(12,31,23,59,58); point(0,@"A"); point(4,nil); expect(@"A",2,4,2,4);
+    reset(12,2,10,0,0); point(0,@"A"); point(2,@"B"); point(4,@"A"); point(6,nil); expect(@"A",4,4,4,4); expect(@"B",2,2,2,2);
+    reset(12,2,10,0,0); point(0,@"A"); point(2,@"A"); point(20,@"A"); point(22,nil); expect(@"A",4,4,4,4);
+    reset(12,2,10,0,0); for(int i=0;i<=60;i+=2) point(i,@"A"); expect(@"A",60,60,60,60); point(62,nil); expect(@"A",62,62,62,62);
+    [[NSFileManager defaultManager] removeItemAtPath:@(dir) error:NULL];
+    printf("PASS %d persisted counter checks\n",checks); return 0;
+} }

@@ -70,10 +70,7 @@ static NSString *front(void) {
     return bid.length && ![bid isEqual:@"com.apple.springboard"] ? bid : nil;
 }
 static NSDate *previous;
-static void sample(void) {
-    NSDate *now = NSDate.date;
-    NSTimeInterval tick = NSProcessInfo.processInfo.systemUptime;
-    NSString *next = enabled ? front() : nil;
+static void sampleAt(NSDate *now, NSTimeInterval tick, NSString *next) {
     double elapsed = tick-lastTick;
     BOOL gap = previous && (elapsed>5 || fabs([now timeIntervalSinceDate:previous]-elapsed)>1);
     if (current && (gap || ![next isEqual:current] || [now timeIntervalSinceDate:start]>=60)) {
@@ -83,6 +80,9 @@ static void sample(void) {
     if (!current && next) { current=[next copy]; start=now; }
     previous=now; lastTick=tick;
 }
+static void sample(void) {
+    sampleAt(NSDate.date, NSProcessInfo.processInfo.systemUptime, enabled ? front() : nil);
+}
 static void readSetting(void) {
     CFPreferencesAppSynchronize(CFSTR("com.test.appusagestats"));
     Boolean found=false;
@@ -91,7 +91,10 @@ static void readSetting(void) {
     sample();
     dispatch_source_set_timer(timer, enabled ? dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC) : DISPATCH_TIME_FOREVER, 2*NSEC_PER_SEC,NSEC_PER_SEC/4);
 }
-__attribute__((constructor)) static void aus_init(void) {
+#ifndef AUS_OFFLINE_TEST
+__attribute__((constructor))
+#endif
+static void aus_init(void) {
     logger=os_log_create(APELIN_PACKAGE_ID,"tweak");
     os_log(logger,"ApelinLoaded: %{public}s",APELIN_BUILD_ID);
     dispatch_async(dispatch_get_main_queue(), ^{
