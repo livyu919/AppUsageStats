@@ -34,13 +34,13 @@
     _table.allowsSelection = NO;
     _table.rowHeight = UITableViewAutomaticDimension;
     _table.estimatedRowHeight = 78;
-    for (UIView *view in @[_period, _table]) { view.translatesAutoresizingMaskIntoConstraints = NO; [self.view addSubview:view]; }
+    [_period sizeToFit];
+    self.navigationItem.titleView = _period;
+    _table.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:_table];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [_period.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
-        [_period.leadingAnchor constraintEqualToAnchor:self.view.layoutMarginsGuide.leadingAnchor],
-        [_period.trailingAnchor constraintEqualToAnchor:self.view.layoutMarginsGuide.trailingAnchor],
-        [_table.topAnchor constraintEqualToAnchor:_period.bottomAnchor constant:8],
+        [_table.topAnchor constraintEqualToAnchor:safe.topAnchor],
         [_table.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor], [_table.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
         [_table.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]]];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(reloadUsage)];
@@ -123,7 +123,9 @@ static UILabel *UsageLabel(NSString *text, UIFontTextStyle style, UIColor *color
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return _message ? 1 : 3; }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return _message ? 1 : section == 0 ? 3 : section == 1 ? 4 : _ids.count; }
-- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section { return _message ? nil : @[@"近期使用时间", @"分类使用时长", @"使用最多的应用"][section]; }
+- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section { if (_message) return nil;
+    if (section == 1) return [NSString stringWithFormat:@"%@ · 分类使用时长", [_period titleForSegmentAtIndex:MAX(0, _period.selectedSegmentIndex)]];
+    return section == 0 ? @"近期使用时间" : @"使用最多的应用"; }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
     if (_message) return nil;
     if (section == 0) return @"日均按本周一或本月 1 日至今天的天数计算，含今天。";
