@@ -20,6 +20,7 @@
 - (BOOL)isPlaying;
 + (id)applicationProxyForIdentifier:(NSString *)bid;
 - (NSNumber *)genreID;
+- (NSString *)localizedName;
 - (id)applicationWithBundleIdentifier:(NSString *)identifier;
 - (int)processID;
 - (id)process;
@@ -79,8 +80,8 @@ static void recordDetail(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind k
             NSDate *end = [midnight earlierDate:to];
             double seconds = [end timeIntervalSinceDate:cursor];
             NSArray *keys = AUSPeriodKeys(cursor);
-            if (kind == AUSForeground || kind == AUSBackground)
-                addMetric(history,keys[0],bid,kind == AUSForeground ? @"foreground" : @"background",seconds);
+            if (kind == AUSForeground || kind == AUSBackground || kind == AUSPlayback)
+                addMetric(history,keys[0],bid,kind == AUSForeground ? @"foreground" : kind == AUSBackground ? @"background" : @"playback",seconds);
             if (kind == AUSBackground) {
                 double prior = [app[@"bgDay"] isEqual:keys[0]] ? [app[@"bgToday"] doubleValue] : 0;
                 app[@"bgDay"] = keys[0]; app[@"bgToday"] = @(prior + seconds);
@@ -160,6 +161,11 @@ static NSString *musicPlayer(void) {
         Class ls = NSClassFromString(@"LSApplicationProxy");
         id proxy = [ls respondsToSelector:@selector(applicationProxyForIdentifier:)] ? [ls applicationProxyForIdentifier:bid] : nil;
         music = ([proxy respondsToSelector:@selector(genreID)] && [[proxy genreID] integerValue] == 6011) || [@[@"com.apple.music", @"com.spotify.client", @"com.netease.cloudmusic", @"com.tencent.qqmusic", @"com.kugou.kugou1002"] containsObject:bid.lowercaseString];
+        if (!music) {
+            NSString *name = [proxy respondsToSelector:@selector(localizedName)] ? [proxy localizedName] : nil;
+            if (!name.length && [app respondsToSelector:@selector(localizedName)]) name = [app localizedName];
+            music = [[name.lowercaseString stringByReplacingOccurrencesOfString:@" " withString:@""] containsString:@"有声小说fm"];
+        }
     }
     return music ? bid : nil;
 }

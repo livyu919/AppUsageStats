@@ -55,6 +55,7 @@ static NSString *AUSEnergyText(NSDictionary *record) {
     NSString *_month;
     NSDictionary *_days, *_totals;
     NSArray<NSString *> *_ids;
+    NSCache *_icons;
     NSInteger _day, _weekStart, _monthLength;
 }
 - (void)viewDidLoad {
@@ -123,7 +124,7 @@ static NSString *AUSEnergyText(NSDictionary *record) {
         self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:title menu:[UIMenu menuWithTitle:_month children:choices]];
     }
     NSMutableDictionary *totals = [NSMutableDictionary dictionary];
-    NSArray *fields = @[@"foreground", @"background", @"opens", @"uses", @"kills"];
+    NSArray *fields = @[@"foreground", @"background", @"playback", @"opens", @"uses", @"kills"];
     for (NSInteger day = first; day <= last; day++) {
         NSDictionary *entries = _days[[self periodTitleFrom:day weekly:NO]];
         if (![entries isKindOfClass:NSDictionary.class]) continue;
@@ -165,9 +166,16 @@ static NSString *AUSEnergyText(NSDictionary *record) {
     if (_ids.count) {
         NSString *bid = _ids[path.row];
         NSDictionary *sum = _totals[bid];
+        UIImage *image = [_icons objectForKey:bid];
+        if (!image && [UIImage respondsToSelector:@selector(_applicationIconImageForBundleIdentifier:format:scale:)]) image = [UIImage _applicationIconImageForBundleIdentifier:bid format:0 scale:self.traitCollection.displayScale];
+        if (!_icons) { _icons = [NSCache new]; _icons.countLimit = 128; }
+        if (image) [_icons setObject:image forKey:bid];
+        content.image = image ?: [UIImage systemImageNamed:@"app"];
+        content.imageProperties.maximumSize = CGSizeMake(40, 40);
         content.text = AUSAppName(bid);
         content.secondaryTextProperties.numberOfLines = 0;
         content.secondaryText = [NSString stringWithFormat:@"前台 %@ · 后台 %@\n打开 %.0f 次 · 使用 %.0f 次 · 回收 %.0f 次", AUSMinuteSecond([sum[@"foreground"] doubleValue]), AUSMinuteSecond([sum[@"background"] doubleValue]), [sum[@"opens"] doubleValue], [sum[@"uses"] doubleValue], [sum[@"kills"] doubleValue]];
+        if (sum[@"playback"]) content.secondaryText = [content.secondaryText stringByAppendingFormat:@"\n播放时长 %@", AUSMinuteSecond([sum[@"playback"] doubleValue])];
         content.secondaryText = [content.secondaryText stringByAppendingFormat:@"\n%@", AUSEnergyText(sum)];
     } else {
         content.text = @"此周期暂无应用历史记录";
