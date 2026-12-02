@@ -98,6 +98,18 @@ int main(void) { @autoreleasepool {
         NSDictionary *history = [NSDictionary dictionaryWithContentsOfFile:fixture][AUSLeaders];
         if (![history[@"month"] isEqual:@"2027-01"] || ![history[@"days"] isEqual:@{@"2027-01-01":@{@"bid":@"B",@"seconds":@3}}]) exit(10);
     });
+    reset(12,7,23,59,50);
+    point(0,@"A"); point(2,@"A"); point(4,@"A"); point(6,@"A"); point(8,@"A");
+    point(10,@"A"); point(12,@"A"); point(14,@"A"); point(16,@"A"); point(18,nil);
+    point(20,@"A"); point(22,nil);
+    record(@"A",at(8),at(12),AUSBackground,NO);
+    record(@"A",at(22),at(22),AUSMemoryExit,NO);
+    dispatch_sync(writer, ^{
+        NSDictionary *days = [NSDictionary dictionaryWithContentsOfFile:fixture][@"__appHistory"][@"days"];
+        NSDictionary *first = days[@"2026-12-07"][@"A"], *second = days[@"2026-12-08"][@"A"];
+        if ([first[@"foreground"] intValue]!=10 || [first[@"background"] intValue]!=2 || [first[@"opens"] intValue]!=1 || [first[@"uses"] intValue]!=1) exit(11);
+        if ([second[@"foreground"] intValue]!=10 || [second[@"background"] intValue]!=2 || [second[@"opens"] intValue]!=1 || [second[@"uses"] intValue]!=1 || [second[@"kills"] intValue]!=1) exit(12);
+    });
     [[NSFileManager defaultManager] removeItemAtPath:@(dir) error:NULL];
     printf("PASS %d persisted counter checks\n",checks); return 0;
 } }

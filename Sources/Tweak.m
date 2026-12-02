@@ -6,6 +6,7 @@
 #import <sys/sysctl.h>
 #import <mach/mach_time.h>
 #import "AUSShared.h"
+#import "AUSAppHistory.h"
 #ifndef AUSStatsPath
 #define AUSStatsPath @"/var/mobile/Library/Preferences/com.appusage.stats.plist"
 #endif
@@ -64,14 +65,16 @@ static BOOL prepareLeaders(NSMutableDictionary *root, NSArray *keys) {
 static void maintainLeaders(void) {
     dispatch_async(writer, ^{
         NSMutableDictionary *root = store ?: [NSMutableDictionary dictionaryWithContentsOfFile:AUSStatsPath];
-        if (root && prepareLeaders(root, AUSPeriodKeys(NSDate.date))) {
+        NSArray *keys = AUSPeriodKeys(NSDate.date);
+        BOOL changed = root && prepareHistory(root, keys);
+        if (root && (prepareLeaders(root, keys) || changed)) {
             store = root;
             if (![root writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot rotate daily leaders");
         }
     });
 }
 typedef NS_ENUM(NSInteger, AUSUsageKind) { AUSForeground, AUSPlayback, AUSBackground, AUSMemoryExit };
-static void recordWithAnchor(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind kind, BOOL opened, NSDictionary *anchor) {
+static void recordDetail(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind kind, BOOL opened, NSDictionary *anchor, NSDate *useDate) {
     dispatch_async(writer, ^{
         if (!store) {
             NSError *error = nil;
@@ -82,6 +85,11 @@ static void recordWithAnchor(NSString *bid, NSDate *from, NSDate *to, AUSUsageKi
             } else if ([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError) store = [NSMutableDictionary new];
             if (!store) { os_log_error(logger,"Cannot read statistics; preserving file"); return; }
         }
+        prepareHistory(store, AUSPeriodKeys(to));
+        NSMutableDictionary *history = [store[AUSHistoryKey] mutableCopy];
+        if (opened) addMetric(history,AUSPeriodKeys(from)[0],bid,@"opens",1);
+        if (useDate) addMetric(history,AUSPeriodKeys(useDate)[0],bid,@"uses",1);
+        if (kind == AUSMemoryExit) addMetric(history,AUSPeriodKeys(from)[0],bid,@"kills",1);
         NSMutableDictionary *app = [store[bid] isKindOfClass:NSDictionary.class] ? [store[bid] mutableCopy] : [NSMutableDictionary new];
         if (kind == AUSMemoryExit) {
             NSString *day = AUSPeriodKeys(from)[0];
@@ -105,6 +113,8 @@ static void recordWithAnchor(NSString *bid, NSDate *from, NSDate *to, AUSUsageKi
             NSDate *end = [midnight earlierDate:to];
             double seconds = [end timeIntervalSinceDate:cursor];
             NSArray *keys = AUSPeriodKeys(cursor);
+            if (kind == AUSForeground || kind == AUSBackground)
+                addMetric(history,keys[0],bid,kind == AUSForeground ? @"foreground" : @"background",seconds);
             if (kind == AUSBackground) {
                 double prior = [app[@"bgDay"] isEqual:keys[0]] ? [app[@"bgToday"] doubleValue] : 0;
                 app[@"bgDay"] = keys[0]; app[@"bgToday"] = @(prior + seconds);
@@ -136,11 +146,15 @@ static void recordWithAnchor(NSString *bid, NSDate *from, NSDate *to, AUSUsageKi
             cursor = end;
         }
         if (kind == AUSBackground) app[@"bgAnchor"] = anchor;
+        store[AUSHistoryKey] = history;
         store[bid] = app;
         if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save statistics");
     });
 }
 
+static void recordWithAnchor(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind kind, BOOL opened, NSDictionary *anchor) {
+    recordDetail(bid, from, to, kind, opened, anchor, nil);
+}
 static void record(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind kind, BOOL opened) {
     recordWithAnchor(bid, from, to, kind, opened, nil);
 }
@@ -157,15 +171,19 @@ static NSString *front(void) {
 }
 static NSDate *previous;
 static void sampleAt(NSDate *now, NSTimeInterval tick, NSString *next) {
+    static NSDate *pendingUse;
     BOOL entering = next && ![next isEqual:current];
     double elapsed = tick-lastTick;
     BOOL gap = previous && (elapsed>5 || fabs([now timeIntervalSinceDate:previous]-elapsed)>1);
     if (current && (gap || ![next isEqual:current] || [now timeIntervalSinceDate:start]>=15)) {
-        record(current,start,gap ? previous : now, NO, NO);
+        NSDate *end = gap ? previous : now;
+        BOOL used = [end compare:start] == NSOrderedDescending;
+        recordDetail(current,start,end,AUSForeground,NO,nil,used ? pendingUse : nil);
+        if (used) pendingUse=nil;
         current=nil; start=nil;
     }
     if (!current && next) { current=[next copy]; start=now; }
-    if (entering) record(next,now,now,NO,YES);
+    if (entering) { pendingUse = now; record(next,now,now,NO,YES); }
     previous=now; lastTick=tick;
 }
 static NSString *musicPlayer(void) {
@@ -323,7 +341,7 @@ static BOOL clearRecent(void) {
     NSMutableDictionary *next = [original mutableCopy];
     for (NSString *key in original) {
         if (![original[key] isKindOfClass:NSDictionary.class]) return NO;
-        if ([key isEqual:AUSLeaders]) {
+        if ([key isEqual:AUSLeaders] || [key isEqual:AUSHistoryKey]) {
             NSMutableDictionary *history = [original[key] mutableCopy];
             NSMutableDictionary *days = [history[@"days"] mutableCopy];
             [days removeObjectForKey:AUSPeriodKeys(NSDate.date)[0]];
