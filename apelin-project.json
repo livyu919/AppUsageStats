@@ -69,24 +69,6 @@
       ]
     },
     {
-      "id": "viewer",
-      "type": "app",
-      "name": "AppUsageStatsViewer",
-      "sources": [
-        "Sources/Viewer/*.m"
-      ],
-      "headerSearchPaths": [
-        "Sources"
-      ],
-      "objcARC": true,
-      "frameworks": [
-        "Foundation",
-        "UIKit",
-        "CoreGraphics"
-      ],
-      "infoPlist": "Sources/Viewer/Info.plist"
-    },
-    {
       "id": "preferences",
       "type": "bundle",
       "name": "AppUsageStatsPreferences",
@@ -129,18 +111,6 @@
       },
       {
         "type": "compile",
-        "product": "viewer"
-      },
-      {
-        "type": "link",
-        "product": "viewer"
-      },
-      {
-        "type": "bundle-resources",
-        "product": "viewer"
-      },
-      {
-        "type": "compile",
         "product": "preferences"
       },
       {
@@ -157,10 +127,6 @@
       },
       {
         "type": "lipo",
-        "product": "viewer"
-      },
-      {
-        "type": "lipo",
         "product": "preferences"
       },
       {
@@ -172,27 +138,13 @@
         "product": "tweak"
       },
       {
-        "type": "dsym",
-        "product": "viewer"
-      },
-      {
         "type": "strip",
         "product": "tweak",
         "style": "non-global"
       },
       {
-        "type": "strip",
-        "product": "viewer",
-        "style": "non-global"
-      },
-      {
         "type": "sign",
         "product": "tweak",
-        "identity": "adhoc"
-      },
-      {
-        "type": "sign",
-        "product": "viewer",
         "identity": "adhoc"
       },
       {
@@ -218,10 +170,6 @@
       {
         "path": "/Library/MobileSubstrate/DynamicLibraries/AppUsageStats.dylib",
         "product": "tweak"
-      },
-      {
-        "path": "/Applications/AppUsageStatsViewer.app",
-        "product": "viewer"
       },
       {
         "path": "/Library/PreferenceBundles/AppUsageStatsPreferences.bundle",

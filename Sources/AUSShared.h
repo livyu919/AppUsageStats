@@ -1,6 +1,5 @@
 #pragma once
 #import <Foundation/Foundation.h>
-#define AUSSnapshotName @"AppUsageStats.snapshot.plist"
 static inline NSCalendar *AUSCalendar(void) {
     NSCalendar *c = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
     c.timeZone = NSTimeZone.localTimeZone;
