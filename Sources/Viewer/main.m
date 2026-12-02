@@ -3,13 +3,30 @@
 #import <math.h>
 #import "AUSShared.h"
 
-static NSDictionary *ReadStats(NSString **failure) {
+@interface NSObject (AUSRegisteredViewer)
++ (id)applicationProxyForIdentifier:(NSString *)identifier;
+- (NSURL *)dataContainerURL;
+@end
+static NSURL *RegisteredContainer(void) {
+    Class cls = NSClassFromString(@"LSApplicationProxy");
+    id proxy = [cls respondsToSelector:@selector(applicationProxyForIdentifier:)] ? [cls applicationProxyForIdentifier:NSBundle.mainBundle.bundleIdentifier] : nil;
+    return [proxy respondsToSelector:@selector(dataContainerURL)] ? [proxy dataContainerURL] : nil;
+}
+static NSDictionary *ReadSnapshot(NSURL *file, NSURL *(^container)(void), NSString **failure) {
     NSError *error = nil;
-    NSURL *support = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:&error];
-    NSData *bytes = support ? [NSData dataWithContentsOfURL:[support URLByAppendingPathComponent:AUSSnapshotName] options:0 error:&error] : nil;
+    NSData *bytes = file ? [NSData dataWithContentsOfURL:file options:0 error:&error] : nil;
     if (!bytes) {
-        if ([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError) return @{};
-        *failure = [NSString stringWithFormat:@"无法读取统计文件\n%@", error.localizedDescription ?: @"请下拉重试"];
+        NSURL *registered = container();
+        NSString *match = @"无法核对";
+        if (registered.isFileURL && file.isFileURL) {
+            NSURL *expected = [[registered URLByAppendingPathComponent:@"Library/Application Support"] URLByAppendingPathComponent:AUSSnapshotName];
+            // Resolve the existing directory, since the snapshot itself can be missing.
+            NSString *a = file.URLByDeletingLastPathComponent.URLByResolvingSymlinksInPath.path.stringByStandardizingPath;
+            NSString *b = expected.URLByDeletingLastPathComponent.URLByResolvingSymlinksInPath.path.stringByStandardizingPath;
+            match = [a isEqual:b] ? @"匹配" : @"不匹配";
+        }
+        BOOL missing = [error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError;
+        *failure = [NSString stringWithFormat:@"%@\n构建：%s\n查找位置：%@\n与采集端注册容器：%@", missing ? @"未找到统计副本" : (error.localizedDescription ?: @"无法定位统计目录"), APELIN_BUILD_ID, file.path ?: @"未知", match];
         return nil;
     }
     id root = [NSPropertyListSerialization propertyListWithData:bytes options:NSPropertyListImmutable format:NULL error:&error];
@@ -74,7 +91,8 @@ static NSDictionary *ReadStats(NSString **failure) {
     _reading = YES;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *failure = nil;
-        NSDictionary *stats = ReadStats(&failure);
+        NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+        NSDictionary *stats = ReadSnapshot([support URLByAppendingPathComponent:AUSSnapshotName], ^{ return RegisteredContainer(); }, &failure);
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_reading = NO;
             self->_failure = failure;
@@ -103,7 +121,7 @@ static NSDictionary *ReadStats(NSString **failure) {
     if (!_ids.count) {
         UILabel *label = [UILabel new]; label.numberOfLines = 0; label.textAlignment = NSTextAlignmentCenter;
         label.textColor = UIColor.secondaryLabelColor;
-        label.text = _failure ?: (_stats ? @"暂无使用记录" : @"正在读取…");
+        label.text = _failure ?: (_stats ? @"已读取统计副本，内有 0 条记录" : @"正在读取…");
         self.tableView.backgroundView = label;
     } else self.tableView.backgroundView = nil;
     [self.tableView reloadData];
