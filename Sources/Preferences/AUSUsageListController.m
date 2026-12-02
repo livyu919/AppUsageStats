@@ -121,6 +121,25 @@ static NSString *AUSAppName(NSString *bid) {
 }
 @end
 
+static NSDictionary *AUSHistoryDays(NSDictionary *root, NSString *month) {
+    NSDictionary *history = root[@"__appHistory"];
+    if (![history isKindOfClass:NSDictionary.class] || ![history[@"month"] isEqual:month]) return nil;
+    NSDictionary *days = history[@"days"];
+    return [days isKindOfClass:NSDictionary.class] ? days : nil;
+}
+
+static BOOL AUSHasEnergySample(NSDictionary *record) {
+    if (![record isKindOfClass:NSDictionary.class]) return NO;
+    NSNumber *energy = record[@"energyJ"], *coverage = record[@"energySeconds"];
+    return [energy isKindOfClass:NSNumber.class] && isfinite(energy.doubleValue) && energy.doubleValue >= 0 &&
+           [coverage isKindOfClass:NSNumber.class] && isfinite(coverage.doubleValue) && coverage.doubleValue > 0;
+}
+
+static NSString *AUSEnergyText(NSDictionary *record) {
+    if (!AUSHasEnergySample(record)) return @"前台进程能耗估算：暂无采样";
+    return [NSString stringWithFormat:@"前台进程能耗估算 %.2f 焦耳（有效覆盖 %.2f 秒）", [record[@"energyJ"] doubleValue], [record[@"energySeconds"] doubleValue]];
+}
+
 @interface AUSAppHistoryController : UITableViewController
 @end
 
@@ -165,11 +184,7 @@ static NSString *AUSAppName(NSString *bid) {
     }
     _month = month;
     NSDictionary *root = [NSDictionary dictionaryWithContentsOfFile:AUSStatsFile];
-    NSDictionary *history = root[@"__appHistory"];
-    _days = nil;
-    if ([history isKindOfClass:NSDictionary.class] && [history[@"month"] isEqual:month] && [history[@"days"] isKindOfClass:NSDictionary.class]) {
-        _days = history[@"days"];
-    }
+    _days = AUSHistoryDays(root, month);
     [self updatePeriod];
 }
 - (NSString *)periodTitleFrom:(NSInteger)start weekly:(BOOL)weekly {
@@ -215,6 +230,11 @@ static NSString *AUSAppName(NSString *bid) {
                 if (![value isKindOfClass:NSNumber.class] || !isfinite(value.doubleValue) || value.doubleValue < 0) continue;
                 sum[field] = @([sum[field] doubleValue] + value.doubleValue);
             }
+            if (AUSHasEnergySample(record)) {
+                for (NSString *field in @[@"energyJ", @"energySeconds"]) {
+                    sum[field] = @([sum[field] doubleValue] + [record[field] doubleValue]);
+                }
+            }
             if (sum.count) totals[bid] = sum;
         }
     }
@@ -241,6 +261,7 @@ static NSString *AUSAppName(NSString *bid) {
         content.text = AUSAppName(bid);
         content.secondaryTextProperties.numberOfLines = 0;
         content.secondaryText = [NSString stringWithFormat:@"前台 %.2f 秒 · 后台 %.2f 秒\n打开 %.0f 次 · 使用 %.0f 次 · 回收 %.0f 次", [sum[@"foreground"] doubleValue], [sum[@"background"] doubleValue], [sum[@"opens"] doubleValue], [sum[@"uses"] doubleValue], [sum[@"kills"] doubleValue]];
+        content.secondaryText = [content.secondaryText stringByAppendingFormat:@"\n%@", AUSEnergyText(sum)];
     } else {
         content.text = @"此周期暂无应用历史记录";
     }
@@ -256,7 +277,7 @@ static NSString *AUSAppName(NSString *bid) {
     UITableView *_table;
     PSListController *_switchPreferences;
     PSSpecifier *_enabledSpecifier;
-    NSDictionary *_records, *_times, *_plays;
+    NSDictionary *_records, *_times, *_plays, *_todayHistory;
     NSString *_displayDay;
     NSArray<NSString *> *_ids;
     NSMutableDictionary *_names;
@@ -355,6 +376,8 @@ static NSString *AUSAppName(NSString *bid) {
     NSDate *now = NSDate.date;
     NSArray *keys = AUSPeriodKeys(now);
     _displayDay = keys[0];
+    NSDictionary *today = AUSHistoryDays(_records, keys[2])[_displayDay];
+    _todayHistory = [today isKindOfClass:NSDictionary.class] ? today : nil;
     NSDateComponents *day = [AUSCalendar() components:NSCalendarUnitWeekday | NSCalendarUnitDay fromDate:now];
     memset(_averages, 0, sizeof(_averages));
     memset(_categories, 0, sizeof(_categories));
@@ -513,6 +536,7 @@ static UIColor *RankColor(NSUInteger rank) {
         [text addArrangedSubview:UsageLabel([NSString stringWithFormat:@"今日后台时长 %@", bg > 0 ? ([_formatter stringFromTimeInterval:bg] ?: @"不足 1 秒") : @"0 秒"], UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
         NSInteger kills = [entry[@"killDay"] isEqual:_displayDay] ? [entry[@"killToday"] integerValue] : 0;
         [text addArrangedSubview:UsageLabel([NSString stringWithFormat:@"今日系统回收后台 %ld 次（内存）", (long)kills], UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
+        [text addArrangedSubview:UsageLabel(AUSEnergyText(_todayHistory[bid]), UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
         double play = [_plays[bid] doubleValue];
         if (play > 0) {
             UIImageView *note = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"music.note"]];

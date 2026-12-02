@@ -320,9 +320,14 @@ static void residenceAt(NSDate *now, double tick, NSString *frontID, int (^looku
     }
     residenceLast = now; residenceTick = tick;
 }
+#import <sys/resource.h>
+#import <dlfcn.h>
+#import "AUSEnergy.h"
 static void sampleApplications(NSDate *now, double tick) {
     NSString *frontID = enabled ? front() : nil;
+    if (current && ![current isEqual:frontID]) sampleEnergy(current, now, tick, YES);
     sampleAt(now,tick,frontID);
+    sampleEnergy(frontID, now, tick, NO);
     static mach_timebase_info_data_t scale;
     if (!scale.denom) mach_timebase_info(&scale);
     double continuous = (double)mach_continuous_time() * scale.numer / scale.denom / 1e9;
