@@ -43,6 +43,9 @@ int main(void) { @autoreleasepool {
     reset(12,2,10,0,0); point(0,@"A"); point(2,@"B"); point(4,@"A"); point(6,nil); expect(@"A",4,4,4,4); expect(@"B",2,2,2,2);
     reset(12,2,10,0,0); point(0,@"A"); point(2,@"A"); point(20,@"A"); point(22,nil); expect(@"A",4,4,4,4);
     reset(12,2,10,0,0); for(int i=0;i<=60;i+=2) point(i,@"A"); expect(@"A",60,60,60,60); point(62,nil); expect(@"A",62,62,62,62);
+    dispatch_sync(writer, ^{store=nil; if (!clearRecent()) exit(2);});
+    expect(@"A",0,0,0,62);
+    point(64,@"A"); point(66,nil); expect(@"A",2,2,2,64);
     [[NSFileManager defaultManager] removeItemAtPath:@(dir) error:NULL];
     printf("PASS %d persisted counter checks\n",checks); return 0;
 } }

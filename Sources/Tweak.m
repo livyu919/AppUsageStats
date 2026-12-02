@@ -103,6 +103,20 @@ static void sampleAt(NSDate *now, NSTimeInterval tick, NSString *next) {
 static void sample(void) {
     sampleAt(NSDate.date, NSProcessInfo.processInfo.systemUptime, enabled ? front() : nil);
 }
+// Writer only: commit the replacement before changing the in-memory counters.
+static BOOL clearRecent(void) {
+    NSDictionary *original = store ?: [NSDictionary dictionaryWithContentsOfFile:AUSStatsPath];
+    if (!original) return NO;
+    NSMutableDictionary *next = [original mutableCopy];
+    for (NSString *key in original) {
+        if (![original[key] isKindOfClass:NSDictionary.class]) return NO;
+        NSMutableDictionary *row = [original[key] mutableCopy];
+        for (NSString *field in @[@"today", @"week", @"month"]) row[field] = @0;
+        next[key] = row;
+    }
+    if (![next writeToFile:AUSStatsPath atomically:YES]) return NO;
+    store = next; publishSnapshot(next); return YES;
+}
 static void readSetting(void) {
     CFPreferencesAppSynchronize(CFSTR("com.test.appusagestats"));
     Boolean found=false;
@@ -121,7 +135,18 @@ static void aus_init(void) {
         writer=dispatch_queue_create("com.test.appusagestats.writer",DISPATCH_QUEUE_SERIAL);
         timer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
         dispatch_source_set_event_handler(timer, ^{ sample(); });
-        static int token;
+        static int token, resetToken;
+        notify_register_dispatch("com.test.appusagestats/reset", &resetToken, dispatch_get_main_queue(), ^(int t){
+            CFStringRef domain = CFSTR("com.test.appusagestats");
+            CFPreferencesAppSynchronize(domain);
+            id stamp = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("PendingReset"), domain));
+            if (![stamp isKindOfClass:NSDate.class] || fabs([stamp timeIntervalSinceNow]) > 5) return;
+            CFPreferencesSetAppValue(CFSTR("PendingReset"), NULL, domain);
+            if (!CFPreferencesAppSynchronize(domain)) return;
+            sampleAt(NSDate.date, NSProcessInfo.processInfo.systemUptime, nil);
+            sample();
+            dispatch_async(writer, ^{ BOOL ok = clearRecent(); notify_post(ok ? "com.test.appusagestats/resetOK" : "com.test.appusagestats/resetFailed"); });
+        });
         notify_register_dispatch("com.test.appusagestats/settings", &token, dispatch_get_main_queue(), ^(int t){ (void)t; readSetting(); });
         dispatch_async(writer, ^{
             NSDictionary *existing=[NSDictionary dictionaryWithContentsOfFile:AUSStatsPath];

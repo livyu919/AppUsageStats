@@ -1,5 +1,9 @@
 #import <Preferences/PSListController.h>
 #import "AUSShared.h"
+#import <notify.h>
+@interface UIImage (AUSIcons)
++ (UIImage *)_applicationIconImageForBundleIdentifier:(NSString *)identifier format:(NSInteger)format scale:(CGFloat)scale;
+@end
 
 @interface NSObject (AUSAppNames)
 + (id)applicationProxyForIdentifier:(NSString *)identifier;
@@ -20,6 +24,10 @@
     NSString *_message;
     NSTimeInterval _total, _averages[3], _categories[4];
     NSDateComponentsFormatter *_formatter;
+    UIBarButtonItem *_clear;
+    int _ok, _fail;
+    NSUInteger _generation;
+    NSCache *_icons;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -38,6 +46,14 @@
         [_table.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor], [_table.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
         [_table.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]]];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(reloadUsage)];
+    _icons = [NSCache new]; _icons.countLimit = 128;
+    _clear = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemTrash target:self action:@selector(confirmClear)];
+    _clear.accessibilityLabel = @"清除近期使用时间";
+    self.navigationItem.rightBarButtonItems = @[self.navigationItem.rightBarButtonItem, _clear];
+    _ok = _fail = -1;
+    __weak typeof(self) weakSelf = self;
+    notify_register_dispatch("com.test.appusagestats/resetOK", &_ok, dispatch_get_main_queue(), ^(int t){ [weakSelf finishClear:nil]; });
+    notify_register_dispatch("com.test.appusagestats/resetFailed", &_fail, dispatch_get_main_queue(), ^(int t){ [weakSelf finishClear:@"保存失败，请刷新后重试。"]; });
     _names = [NSMutableDictionary dictionary];
     _formatter = [NSDateComponentsFormatter new];
     _formatter.allowedUnits = NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond;
@@ -45,6 +61,29 @@
     _formatter.unitsStyle = NSDateComponentsFormatterUnitsStyleAbbreviated;
 }
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self reloadUsage]; }
+- (void)dealloc { if (_clear && _ok >= 0) notify_cancel(_ok); if (_clear && _fail >= 0) notify_cancel(_fail); }
+- (void)finishClear:(NSString *)error {
+    if (_clear.enabled) return;
+    _clear.enabled = YES;
+    [self reloadUsage];
+    if (!error || !self.view.window) return;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"未确认清除结果" message:error preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+- (void)confirmClear {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"清除近期使用时间？" message:@"今日、本周、本月时长将归零，今日分类和应用排行也会清空。保留历史累计，此操作不可撤销。" preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"清除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
+        self->_clear.enabled = NO;
+        NSUInteger request = ++self->_generation;
+        CFStringRef domain = CFSTR("com.test.appusagestats");
+        CFPreferencesSetAppValue(CFSTR("PendingReset"), (__bridge CFDateRef)NSDate.date, domain);
+        if (!CFPreferencesAppSynchronize(domain) || notify_post("com.test.appusagestats/reset") != NOTIFY_STATUS_OK) { [self finishClear:@"未能发送清除请求。"]; return; }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 7*NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (self->_generation == request) [self finishClear:@"未收到采集器回执，请确认已重新载入 SpringBoard 并刷新查看。"]; });
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
 - (void)reloadUsage {
     NSError *error = nil;
     NSData *data = [NSData dataWithContentsOfFile:@"/var/mobile/Library/Preferences/com.appusage.stats.plist" options:0 error:&error];
@@ -171,9 +210,18 @@ static UIColor *RankColor(NSUInteger rank) {
         [title appendAttributedString:[[NSAttributedString alloc] initWithString:name.text]];
         name.accessibilityLabel = name.text;
         name.attributedText = title;
-        [stack addArrangedSubview:name];
+        stack.axis = UILayoutConstraintAxisHorizontal; stack.alignment = UIStackViewAlignmentCenter; stack.spacing = 12;
+        UIImage *image = [_icons objectForKey:bid];
+        if (!image && [UIImage respondsToSelector:@selector(_applicationIconImageForBundleIdentifier:format:scale:)]) image = [UIImage _applicationIconImageForBundleIdentifier:bid format:0 scale:self.traitCollection.displayScale];
+        if (image) [_icons setObject:image forKey:bid];
+        UIImageView *icon = [[UIImageView alloc] initWithImage:image ?: [UIImage systemImageNamed:@"app"]];
+        icon.contentMode = UIViewContentModeScaleAspectFit; icon.isAccessibilityElement = NO;
+        [icon.widthAnchor constraintEqualToConstant:40].active = YES; [icon.heightAnchor constraintEqualToConstant:40].active = YES;
+        [stack addArrangedSubview:icon];
+        UIStackView *text = [UIStackView new]; text.axis = UILayoutConstraintAxisVertical; text.spacing = 4;
+        [stack addArrangedSubview:text]; [text addArrangedSubview:name];
         NSString *detail = [NSString stringWithFormat:@"%@ · %@", [_formatter stringFromTimeInterval:seconds] ?: @"0 秒", [NSNumberFormatter localizedStringFromNumber:@(share) numberStyle:NSNumberFormatterPercentStyle]];
-        [stack addArrangedSubview:UsageLabel(detail, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
+        [text addArrangedSubview:UsageLabel(detail, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
     }
     return cell;
 }
