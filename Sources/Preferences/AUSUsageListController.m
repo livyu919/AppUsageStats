@@ -43,8 +43,10 @@ static BOOL AUSHasEnergySample(NSDictionary *record) {
 }
 
 static NSString *AUSEnergyText(NSDictionary *record) {
-    if (!AUSHasEnergySample(record)) return @"前台进程能耗估算：暂无采样";
-    return [NSString stringWithFormat:@"前台进程能耗估算 %.2f 焦耳（有效覆盖 %@）", [record[@"energyJ"] doubleValue], AUSMinuteSecond([record[@"energySeconds"] doubleValue])];
+    if (!AUSHasEnergySample(record)) return @"前台估算耗电量：暂无采样";
+    const double referenceVolts = 3.85;
+    double milliampHours = [record[@"energyJ"] doubleValue] / (3.6 * referenceVolts);
+    return [NSString stringWithFormat:@"前台估算耗电量 %.3f mAh（有效覆盖 %@）", milliampHours, AUSMinuteSecond([record[@"energySeconds"] doubleValue])];
 }
 
 @interface AUSAppHistoryController : UITableViewController
