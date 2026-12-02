@@ -159,7 +159,7 @@
     "name": "应用使用统计",
     "version": "0.0.1",
     "description": "统计所有应用的使用时长，支持日/周/月/累计查看",
-    "icon": "https://owngoal-dev.github.io/Apelin/icons/wiki.qaq.apelin.dev.tweak.png",
+    "icon": "https://raw.githubusercontent.com/livyu919/app-usage-icons/main/icon.png",
     "author": "Apelin User",
     "section": "Tweaks",
     "depends": [
