@@ -4,6 +4,9 @@
 @interface NSObject (AUSAppNames)
 + (id)applicationProxyForIdentifier:(NSString *)identifier;
 - (NSString *)localizedName;
+- (NSString *)applicationType;
+- (NSArray *)appTags;
+- (NSNumber *)genreID;
 @end
 
 @interface AUSUsageListController : PSViewController <UITableViewDataSource, UITableViewDelegate>
@@ -16,7 +19,7 @@
     NSArray<NSString *> *_ids;
     NSMutableDictionary *_names;
     NSString *_message;
-    NSTimeInterval _total;
+    NSTimeInterval _total, _averages[3], _categories[4];
     NSDateComponentsFormatter *_formatter;
 }
 - (void)viewDidLoad {
@@ -58,21 +61,45 @@
     else if (!_records) _message = @"统计文件格式错误";
     [self updatePeriod];
 }
+- (NSUInteger)categoryForID:(NSString *)bid {
+    Class cls = NSClassFromString(@"LSApplicationProxy");
+    id proxy = [cls respondsToSelector:@selector(applicationProxyForIdentifier:)] ? [cls applicationProxyForIdentifier:bid] : nil;
+    if ([proxy respondsToSelector:@selector(applicationType)] && [[proxy applicationType] isEqual:@"System"]) return 2;
+    NSString *key = bid.lowercaseString;
+    if ([@[@"com.tencent.xin", @"com.tencent.mqq", @"ph.telegra.telegraph", @"net.whatsapp.whatsapp", @"com.hammerandchisel.discord", @"com.sina.weibo"] containsObject:key]) return 1;
+    if ([@[@"tv.danmaku.bilianime", @"com.ss.iphone.ugc.aweme", @"com.tencent.ig", @"com.tencent.smoba", @"com.google.ios.youtube", @"com.spotify.client", @"com.netease.cloudmusic", @"com.tencent.qqmusic"] containsObject:key]) return 0;
+    id genre = [proxy respondsToSelector:@selector(genreID)] ? [proxy valueForKey:@"genreID"] : nil;
+    NSInteger code = [genre respondsToSelector:@selector(integerValue)] ? [genre integerValue] : 0;
+    if (code == 6005) return 1;
+    if (code == 6014 || code == 6011 || code == 6016 || (code >= 7001 && code <= 7019)) return 0;
+    return 3;
+}
 - (void)updatePeriod {
     NSInteger index = MAX(0, _period.selectedSegmentIndex);
     NSArray *fields = @[@"today", @"week", @"month", @"total"];
     NSArray *keyFields = @[@"dayKey", @"weekKey", @"monthKey"];
-    NSArray *keys = AUSPeriodKeys(NSDate.date);
+    NSDate *now = NSDate.date;
+    NSArray *keys = AUSPeriodKeys(now);
+    NSDateComponents *day = [AUSCalendar() components:NSCalendarUnitWeekday | NSCalendarUnitDay fromDate:now];
+    memset(_averages, 0, sizeof(_averages));
+    memset(_categories, 0, sizeof(_categories));
     NSMutableDictionary *times = [NSMutableDictionary dictionary];
     _total = 0;
     for (NSString *bid in _records) {
         NSDictionary *entry = _records[bid];
         if (![entry isKindOfClass:NSDictionary.class]) continue;
+        for (NSUInteger i = 0; i < 3; i++) {
+            NSNumber *n = entry[fields[i]];
+            if ([entry[keyFields[i]] isEqual:keys[i]] && [n isKindOfClass:NSNumber.class] && isfinite(n.doubleValue) && n.doubleValue > 0) _averages[i] += n.doubleValue;
+        }
         NSNumber *amount = entry[fields[index]];
         if (![amount isKindOfClass:NSNumber.class] || !isfinite(amount.doubleValue) || amount.doubleValue <= 0) continue;
         if (index < 3 && ![entry[keyFields[index]] isEqual:keys[index]]) continue;
         times[bid] = amount; _total += amount.doubleValue;
+        _categories[[self categoryForID:bid]] += amount.doubleValue;
     }
+    _averages[1] /= (day.weekday + 5) % 7 + 1;
+    _averages[2] /= MAX(1, day.day);
     _times = times;
     _ids = [times.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
         NSComparisonResult order = [times[b] compare:times[a]];
@@ -94,10 +121,14 @@ static UILabel *UsageLabel(NSString *text, UIFontTextStyle style, UIColor *color
     label.font = [UIFont preferredFontForTextStyle:style]; label.adjustsFontForContentSizeCategory = YES;
     label.textColor = color; label.numberOfLines = 0; return label;
 }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return _message ? 1 : 2; }
-- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return section ? _ids.count : 1; }
-- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section { return section ? @"使用最多的应用" : nil; }
-- (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section { return section && !_ids.count ? @"此周期暂无使用记录" : nil; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return _message ? 1 : 3; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return _message ? 1 : section == 0 ? 3 : section == 1 ? 4 : _ids.count; }
+- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section { return _message ? nil : @[@"近期使用时间", @"分类使用时长", @"使用最多的应用"][section]; }
+- (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
+    if (_message) return nil;
+    if (section == 0) return @"日均按本周一或本月 1 日至今天的天数计算，含今天。";
+    return section == 2 && !_ids.count ? @"此周期暂无使用记录" : nil;
+}
 static UIColor *RankColor(NSUInteger rank) {
     return @[UIColor.systemIndigoColor, UIColor.systemTealColor, UIColor.systemOrangeColor, UIColor.systemGrayColor][MIN(rank, 3)];
 }
@@ -128,12 +159,15 @@ static UIColor *RankColor(NSUInteger rank) {
     [NSLayoutConstraint activateConstraints:@[[stack.leadingAnchor constraintEqualToAnchor:margin.leadingAnchor], [stack.trailingAnchor constraintEqualToAnchor:margin.trailingAnchor], [stack.topAnchor constraintEqualToAnchor:margin.topAnchor constant:4], [stack.bottomAnchor constraintEqualToAnchor:margin.bottomAnchor constant:-4]]];
     if (_message) {
         [stack addArrangedSubview:UsageLabel(_message, UIFontTextStyleBody, UIColor.secondaryLabelColor)];
-    } else if (!path.section) {
-        [stack addArrangedSubview:UsageLabel(@"总使用时长", UIFontTextStyleSubheadline, UIColor.secondaryLabelColor)];
-        [stack addArrangedSubview:UsageLabel([_formatter stringFromTimeInterval:_total] ?: @"0 秒", UIFontTextStyleLargeTitle, UIColor.labelColor)];
-        if (_ids.count) [stack addArrangedSubview:[self distributionBar]];
-        NSString *caption = [NSString stringWithFormat:@"%lu 个应用%@", (unsigned long)_ids.count, _ids.count > 3 ? @" · 灰色为其余应用" : @""];
-        [stack addArrangedSubview:UsageLabel(caption, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
+    } else if (path.section < 2) {
+        BOOL summary = path.section == 0;
+        NSArray *titles = summary ? @[@"今日使用时长", @"本周日均", @"本月日均"] : @[@"游戏影音", @"通讯社交", @"系统应用", @"其他"];
+        NSTimeInterval value = summary ? _averages[path.row] : _categories[path.row];
+        stack.axis = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory) ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+        UILabel *title = UsageLabel(titles[path.row], UIFontTextStyleBody, UIColor.labelColor);
+        UILabel *amount = UsageLabel(value >= 1 ? [_formatter stringFromTimeInterval:value] : (value > 0 ? @"不足 1 秒" : @"0 秒"), UIFontTextStyleBody, UIColor.secondaryLabelColor);
+        if (stack.axis == UILayoutConstraintAxisHorizontal) amount.textAlignment = NSTextAlignmentRight;
+        [stack addArrangedSubview:title]; [stack addArrangedSubview:amount];
     } else {
         NSString *bid = _ids[path.row];
         double seconds = [_times[bid] doubleValue], share = seconds / _total;
