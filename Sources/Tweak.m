@@ -220,11 +220,15 @@ static void residenceAt(NSDate *now, double tick, NSString *frontID, int (^looku
     }
     residenceLast = now; residenceTick = tick;
 }
-static void sample(void) {
-    NSDate *now=NSDate.date; double tick=NSProcessInfo.processInfo.systemUptime;
+static void sampleApplications(NSDate *now, double tick) {
     NSString *frontID = enabled ? front() : nil;
     sampleAt(now,tick,frontID);
     residenceAt(now, clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1e9, frontID, ^int(NSString *bid) { return applicationPID(bid); });
+}
+static void sample(void) {
+    NSDate *now = NSDate.date;
+    double tick = NSProcessInfo.processInfo.systemUptime;
+    sampleApplications(now, tick);
     playbackAt(now,tick,enabled ? musicPlayer() : nil);
 }
 // Writer only: commit the replacement before changing the in-memory counters.
@@ -262,7 +266,7 @@ static void aus_init(void) {
         static int token, resetToken, frontToken, lockToken;
         void (^updateForeground)(int) = ^(int unused) {
             (void)unused;
-            if (enabled) sampleAt(NSDate.date, NSProcessInfo.processInfo.systemUptime, front());
+            if (enabled) sampleApplications(NSDate.date, NSProcessInfo.processInfo.systemUptime);
         };
         notify_register_dispatch("com.apple.springboard.frontmostapplicationchanged", &frontToken, dispatch_get_main_queue(), updateForeground);
         notify_register_dispatch("com.apple.springboard.lockstate", &lockToken, dispatch_get_main_queue(), updateForeground);

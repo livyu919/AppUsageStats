@@ -25,7 +25,7 @@
     NSArray<NSString *> *_ids;
     NSMutableDictionary *_names;
     NSString *_message;
-    NSTimeInterval _total, _averages[3], _categories[4];
+    NSTimeInterval _total, _averages[5], _categories[4];
     NSDateComponentsFormatter *_formatter;
     UIBarButtonItem *_clear;
     int _ok, _fail;
@@ -147,8 +147,8 @@
             if ([play isKindOfClass:NSNumber.class] && isfinite(play.doubleValue) && play.doubleValue > 0) plays[bid] = play;
         }
     }
-    _averages[1] /= (day.weekday + 5) % 7 + 1;
-    _averages[2] /= MAX(1, day.day);
+    _averages[3] = _averages[1] / ((day.weekday + 5) % 7 + 1);
+    _averages[4] = _averages[2] / MAX(1, day.day);
     _times = times; _plays = plays;
     _ids = [times.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
         NSComparisonResult order = [times[b] compare:times[a]];
@@ -176,7 +176,7 @@ static UILabel *UsageLabel(NSString *text, UIFontTextStyle style, UIColor *color
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return _message ? 2 : 4; }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
     if (section == 0 || _message) return 1;
-    return section == 1 ? 3 : section == 2 ? 4 : _ids.count;
+    return section == 1 ? 5 : section == 2 ? 4 : _ids.count;
 }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section { if (_message || section == 0) return nil;
     if (section == 2) return @"今日 · 分类使用时长";
@@ -228,7 +228,7 @@ static UIColor *RankColor(NSUInteger rank) {
         [stack addArrangedSubview:UsageLabel(_message, UIFontTextStyleBody, UIColor.secondaryLabelColor)];
     } else if (path.section < 3) {
         BOOL summary = path.section == 1;
-        NSArray *titles = summary ? @[@"今日使用时长", @"本周日均", @"本月日均"] : @[@"游戏影音", @"通讯社交", @"系统应用", @"其他"];
+        NSArray *titles = summary ? @[@"今日使用时长", @"本周累计", @"本月累计", @"本周日均", @"本月日均"] : @[@"游戏影音", @"通讯社交", @"系统应用", @"其他"];
         NSTimeInterval value = summary ? _averages[path.row] : _categories[path.row];
         stack.axis = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory) ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
         UILabel *title = UsageLabel(titles[path.row], UIFontTextStyleBody, UIColor.labelColor);
