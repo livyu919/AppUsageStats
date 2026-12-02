@@ -11,6 +11,10 @@
 - (BOOL)isUILocked;
 - (id)_accessibilityFrontMostApplication;
 - (NSString *)bundleIdentifier;
+- (id)nowPlayingApplication;
+- (BOOL)isPlaying;
++ (id)applicationProxyForIdentifier:(NSString *)bid;
+- (NSNumber *)genreID;
 @end
 
 static os_log_t logger;
@@ -23,7 +27,7 @@ static NSTimeInterval lastTick;
 
 // Writer queue only. Retain dirty data on a transient write failure.
 static NSMutableDictionary *store;
-static void record(NSString *bid, NSDate *from, NSDate *to) {
+static void record(NSString *bid, NSDate *from, NSDate *to, BOOL playback) {
     dispatch_async(writer, ^{
         if (!store) {
             NSError *error = nil;
@@ -42,6 +46,11 @@ static void record(NSString *bid, NSDate *from, NSDate *to) {
             NSDate *end = [midnight earlierDate:to];
             double seconds = [end timeIntervalSinceDate:cursor];
             NSArray *keys = AUSPeriodKeys(cursor);
+            if (playback) {
+                double old = [app[@"playDay"] isEqual:keys[0]] ? [app[@"playToday"] doubleValue] : 0;
+                app[@"playToday"] = @(old + seconds); app[@"playDay"] = keys[0];
+                seconds = 0;
+            }
             for (NSUInteger i=0; i<3; ++i) {
                 NSString *period = (@[@"dayKey",@"weekKey",@"monthKey"])[i];
                 NSString *amount = (@[@"today",@"week",@"month"])[i];
@@ -76,14 +85,43 @@ static void sampleAt(NSDate *now, NSTimeInterval tick, NSString *next) {
     double elapsed = tick-lastTick;
     BOOL gap = previous && (elapsed>5 || fabs([now timeIntervalSinceDate:previous]-elapsed)>1);
     if (current && (gap || ![next isEqual:current] || [now timeIntervalSinceDate:start]>=60)) {
-        record(current,start,gap ? previous : now);
+        record(current,start,gap ? previous : now, NO);
         current=nil; start=nil;
     }
     if (!current && next) { current=[next copy]; start=now; }
     previous=now; lastTick=tick;
 }
+static NSString *musicPlayer(void) {
+    Class cls = NSClassFromString(@"SBMediaController");
+    id media = [cls respondsToSelector:@selector(sharedInstance)] ? [cls sharedInstance] : nil;
+    if (![media respondsToSelector:@selector(isPlaying)] || ![media isPlaying] || ![media respondsToSelector:@selector(nowPlayingApplication)]) return nil;
+    id app = [media nowPlayingApplication];
+    NSString *bid = [app respondsToSelector:@selector(bundleIdentifier)] ? [app bundleIdentifier] : nil;
+    if (!bid.length) return nil;
+    static NSString *cached; static BOOL music;
+    if (![cached isEqual:bid]) {
+        cached = [bid copy];
+        Class ls = NSClassFromString(@"LSApplicationProxy");
+        id proxy = [ls respondsToSelector:@selector(applicationProxyForIdentifier:)] ? [ls applicationProxyForIdentifier:bid] : nil;
+        music = ([proxy respondsToSelector:@selector(genreID)] && [[proxy genreID] integerValue] == 6011) || [@[@"com.apple.music", @"com.spotify.client", @"com.netease.cloudmusic", @"com.tencent.qqmusic", @"com.kugou.kugou1002"] containsObject:bid.lowercaseString];
+    }
+    return music ? bid : nil;
+}
+static NSString *player;
+static NSDate *playStart, *playLast;
+static double playTick;
+static void playbackAt(NSDate *now, double tick, NSString *next) {
+    BOOL gap = playLast && (tick-playTick > 5 || fabs([now timeIntervalSinceDate:playLast]-(tick-playTick)) > 1);
+    if (player && (gap || ![next isEqual:player] || [now timeIntervalSinceDate:playStart]>=60)) {
+        record(player,playStart,gap ? playLast : now, YES); player=nil;
+    }
+    if (!player && next) { player=[next copy]; playStart=now; }
+    playLast=now; playTick=tick;
+}
 static void sample(void) {
-    sampleAt(NSDate.date, NSProcessInfo.processInfo.systemUptime, enabled ? front() : nil);
+    NSDate *now=NSDate.date; double tick=NSProcessInfo.processInfo.systemUptime;
+    sampleAt(now,tick,enabled ? front() : nil);
+    playbackAt(now,tick,enabled ? musicPlayer() : nil);
 }
 // Writer only: commit the replacement before changing the in-memory counters.
 static BOOL clearRecent(void) {
@@ -93,7 +131,7 @@ static BOOL clearRecent(void) {
     for (NSString *key in original) {
         if (![original[key] isKindOfClass:NSDictionary.class]) return NO;
         NSMutableDictionary *row = [original[key] mutableCopy];
-        for (NSString *field in @[@"today", @"week", @"month"]) row[field] = @0;
+        for (NSString *field in @[@"today", @"week", @"month", @"playToday"]) row[field] = @0;
         next[key] = row;
     }
     if (![next writeToFile:AUSStatsPath atomically:YES]) return NO;

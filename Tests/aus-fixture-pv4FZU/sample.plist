@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>A</key>
+	<dict>
+		<key>dayKey</key>
+		<string>2026-12-02</string>
+		<key>month</key>
+		<real>62</real>
+		<key>monthKey</key>
+		<string>2026-12</string>
+		<key>today</key>
+		<real>62</real>
+		<key>total</key>
+		<real>62</real>
+		<key>week</key>
+		<real>62</real>
+		<key>weekKey</key>
+		<string>2026-W49</string>
+	</dict>
+	<key>N</key>
+	<dict>
+		<key>dayKey</key>
+		<string>2026-12-02</string>
+		<key>month</key>
+		<real>0.0</real>
+		<key>monthKey</key>
+		<string>2026-12</string>
+		<key>playDay</key>
+		<string>2026-12-02</string>
+		<key>playToday</key>
+		<real>4</real>
+		<key>today</key>
+		<real>0.0</real>
+		<key>total</key>
+		<real>0.0</real>
+		<key>week</key>
+		<real>0.0</real>
+		<key>weekKey</key>
+		<string>2026-W49</string>
+	</dict>
+</dict>
+</plist>

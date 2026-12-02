@@ -18,7 +18,7 @@
 
 @implementation AUSUsageListController {
     UITableView *_table;
-    NSDictionary *_records, *_times;
+    NSDictionary *_records, *_times, *_plays;
     NSArray<NSString *> *_ids;
     NSMutableDictionary *_names;
     NSString *_message;
@@ -72,7 +72,7 @@
     [self presentViewController:a animated:YES completion:nil];
 }
 - (void)confirmClear {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"清除近期使用时间？" message:@"今日、本周、本月时长将归零，今日分类和应用排行也会清空。保留历史累计，此操作不可撤销。" preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"清除近期使用时间？" message:@"今日、本周、本月时长和今日播放时长将归零，今日分类和应用排行也会清空。保留历史累计，此操作不可撤销。" preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"清除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
         self->_clear.enabled = NO;
@@ -116,6 +116,7 @@
     memset(_averages, 0, sizeof(_averages));
     memset(_categories, 0, sizeof(_categories));
     NSMutableDictionary *times = [NSMutableDictionary dictionary];
+    NSMutableDictionary *plays = [NSMutableDictionary dictionary];
     _total = 0;
     for (NSString *bid in _records) {
         NSDictionary *entry = _records[bid];
@@ -129,10 +130,14 @@
         if (![entry[@"dayKey"] isEqual:keys[0]]) continue;
         times[bid] = amount; _total += amount.doubleValue;
         _categories[[self categoryForID:bid]] += amount.doubleValue;
+        if ([entry[@"playDay"] isEqual:keys[0]]) {
+            NSNumber *play = entry[@"playToday"];
+            if ([play isKindOfClass:NSNumber.class] && isfinite(play.doubleValue) && play.doubleValue > 0) plays[bid] = play;
+        }
     }
     _averages[1] /= (day.weekday + 5) % 7 + 1;
     _averages[2] /= MAX(1, day.day);
-    _times = times;
+    _times = times; _plays = plays;
     _ids = [times.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
         NSComparisonResult order = [times[b] compare:times[a]];
         return order == NSOrderedSame ? [a compare:b] : order;
@@ -222,6 +227,15 @@ static UIColor *RankColor(NSUInteger rank) {
         [stack addArrangedSubview:text]; [text addArrangedSubview:name];
         NSString *detail = [NSString stringWithFormat:@"%@ · %@", [_formatter stringFromTimeInterval:seconds] ?: @"0 秒", [NSNumberFormatter localizedStringFromNumber:@(share) numberStyle:NSNumberFormatterPercentStyle]];
         [text addArrangedSubview:UsageLabel(detail, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
+        double play = [_plays[bid] doubleValue];
+        if (play > 0) {
+            UIImageView *note = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"music.note"]];
+            note.contentMode = UIViewContentModeScaleAspectFit; note.tintColor = UIColor.secondaryLabelColor;
+            UIStackView *row = [UIStackView new]; row.axis = UILayoutConstraintAxisHorizontal; row.spacing = 4; row.alignment = UIStackViewAlignmentCenter;
+            [row addArrangedSubview:note];
+            [row addArrangedSubview:UsageLabel([NSString stringWithFormat:@"播放时长 %@", [_formatter stringFromTimeInterval:play] ?: @"0 秒"], UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
+            [text addArrangedSubview:row];
+        }
     }
     return cell;
 }
