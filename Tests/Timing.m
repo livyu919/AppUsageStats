@@ -22,7 +22,10 @@ static void reset(int month,int day,int hour,int minute,int second) {
 }
 static void expect(NSString *bid,int d,int w,int m,int all) {
     dispatch_sync(writer, ^{});
-    NSDictionary *row=[NSDictionary dictionaryWithContentsOfFile:fixture][bid];
+    NSDictionary *disk=[NSDictionary dictionaryWithContentsOfFile:fixture];
+    NSString *snapshot=[fixture.stringByDeletingLastPathComponent stringByAppendingPathComponent:[@"Library/Application Support" stringByAppendingPathComponent:AUSSnapshotName]];
+    if (!disk || ![disk isEqual:[NSDictionary dictionaryWithContentsOfFile:snapshot]]) { NSLog(@"Snapshot mismatch"); exit(1); }
+    NSDictionary *row=disk[bid];
     NSArray *actual=[row objectsForKeys:@[@"today",@"week",@"month",@"total"] notFoundMarker:NSNull.null];
     if (![actual isEqual:@[@(d),@(w),@(m),@(all)]]) { NSLog(@"FAIL %d %@: %@",checks+1,bid,actual); exit(1); }
     ++checks;

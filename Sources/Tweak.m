@@ -1,7 +1,27 @@
 #import <UIKit/UIKit.h>
 #import <os/log.h>
 #import <notify.h>
-#import "AUSShared.h"
+#import "AUSSnapshot.h"
+#ifndef AUSStatsPath
+#define AUSStatsPath @"/var/mobile/Library/Preferences/com.appusage.stats.plist"
+#endif
+@interface NSObject (AUSViewerProxy)
++ (id)applicationProxyForIdentifier:(NSString *)identifier;
+- (NSURL *)dataContainerURL;
+@end
+static NSURL *viewerContainer(void) {
+#ifdef AUS_OFFLINE_TEST
+    return fixture.stringByDeletingLastPathComponent ? [NSURL fileURLWithPath:fixture.stringByDeletingLastPathComponent isDirectory:YES] : nil;
+#else
+    Class cls=NSClassFromString(@"LSApplicationProxy");
+    id proxy=[cls respondsToSelector:@selector(applicationProxyForIdentifier:)] ? [cls applicationProxyForIdentifier:@"com.test.appusagestats.viewer"] : nil;
+    return [proxy respondsToSelector:@selector(dataContainerURL)] ? [proxy dataContainerURL] : nil;
+#endif
+}
+static void publishSnapshot(NSDictionary *stats) {
+    if (stats && AUSWriteSnapshot(viewerContainer(),stats)) notify_post("com.test.appusagestats/changed");
+    else os_log_error(os_log_create(APELIN_PACKAGE_ID,"snapshot"),"Cannot publish viewer snapshot");
+}
 
 @interface NSObject (AUSSpringBoard)
 + (id)sharedInstance;
@@ -54,7 +74,7 @@ static void record(NSString *bid, NSDate *from, NSDate *to) {
             cursor = end;
         }
         store[bid] = app;
-        if ([store writeToFile:AUSStatsPath atomically:YES]) notify_post("com.test.appusagestats/changed");
+        if ([store writeToFile:AUSStatsPath atomically:YES]) publishSnapshot(store);
         else os_log_error(logger,"Cannot save statistics");
     });
 }
@@ -96,13 +116,17 @@ __attribute__((constructor))
 #endif
 static void aus_init(void) {
     logger=os_log_create(APELIN_PACKAGE_ID,"tweak");
-    os_log(logger,"ApelinLoaded: %{public}s",APELIN_BUILD_ID);
+    os_log(logger,"ApelinLoaded %{public}s",APELIN_BUILD_ID);
     dispatch_async(dispatch_get_main_queue(), ^{
         writer=dispatch_queue_create("com.test.appusagestats.writer",DISPATCH_QUEUE_SERIAL);
         timer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
         dispatch_source_set_event_handler(timer, ^{ sample(); });
         static int token;
         notify_register_dispatch("com.test.appusagestats/settings", &token, dispatch_get_main_queue(), ^(int t){ (void)t; readSetting(); });
+        dispatch_async(writer, ^{
+            NSDictionary *existing=[NSDictionary dictionaryWithContentsOfFile:AUSStatsPath];
+            if(existing) publishSnapshot(existing);
+        });
         readSetting(); dispatch_resume(timer);
     });
 }

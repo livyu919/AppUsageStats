@@ -5,7 +5,8 @@
 
 static NSDictionary *ReadStats(NSString **failure) {
     NSError *error = nil;
-    NSData *bytes = [NSData dataWithContentsOfFile:AUSStatsPath options:0 error:&error];
+    NSURL *support = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:&error];
+    NSData *bytes = support ? [NSData dataWithContentsOfURL:[support URLByAppendingPathComponent:AUSSnapshotName] options:0 error:&error] : nil;
     if (!bytes) {
         if ([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError) return @{};
         *failure = [NSString stringWithFormat:@"无法读取统计文件\n%@", error.localizedDescription ?: @"请下拉重试"];
