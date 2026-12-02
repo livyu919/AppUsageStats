@@ -129,7 +129,9 @@
         }
         NSNumber *amount = entry[@"today"];
         if (![entry[@"dayKey"] isEqual:keys[0]] || ![amount isKindOfClass:NSNumber.class] || !isfinite(amount.doubleValue) || amount.doubleValue <= 0) {
-            if (![entry[@"bgDay"] isEqual:keys[0]] || [entry[@"bgToday"] doubleValue] <= 0) continue;
+            BOOL background = [entry[@"bgDay"] isEqual:keys[0]] && [entry[@"bgToday"] doubleValue] > 0;
+            BOOL reclaimed = [entry[@"killDay"] isEqual:keys[0]] && [entry[@"killToday"] integerValue] > 0;
+            if (!background && !reclaimed) continue;
             amount = @0;
         }
         times[bid] = amount; _total += amount.doubleValue;
@@ -237,6 +239,8 @@ static UIColor *RankColor(NSUInteger rank) {
         [text addArrangedSubview:UsageLabel(detail, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
         double bg = [entry[@"bgDay"] isEqual:_displayDay] ? [entry[@"bgToday"] doubleValue] : 0;
         [text addArrangedSubview:UsageLabel([NSString stringWithFormat:@"今日后台时长 %@", bg > 0 ? ([_formatter stringFromTimeInterval:bg] ?: @"不足 1 秒") : @"0 秒"], UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
+        NSInteger kills = [entry[@"killDay"] isEqual:_displayDay] ? [entry[@"killToday"] integerValue] : 0;
+        [text addArrangedSubview:UsageLabel([NSString stringWithFormat:@"今日系统回收后台 %ld 次（内存）", (long)kills], UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
         double play = [_plays[bid] doubleValue];
         if (play > 0) {
             UIImageView *note = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"music.note"]];

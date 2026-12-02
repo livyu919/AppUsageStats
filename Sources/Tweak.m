@@ -1,6 +1,8 @@
 #import <UIKit/UIKit.h>
 #import <os/log.h>
 #import <notify.h>
+#import <sys/event.h>
+#import <unistd.h>
 #import "AUSShared.h"
 #ifndef AUSStatsPath
 #define AUSStatsPath @"/var/mobile/Library/Preferences/com.appusage.stats.plist"
@@ -31,7 +33,7 @@ static NSTimeInterval lastTick;
 
 // Writer queue only. Retain dirty data on a transient write failure.
 static NSMutableDictionary *store;
-typedef NS_ENUM(NSInteger, AUSUsageKind) { AUSForeground, AUSPlayback, AUSBackground };
+typedef NS_ENUM(NSInteger, AUSUsageKind) { AUSForeground, AUSPlayback, AUSBackground, AUSMemoryExit };
 static void record(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind kind, BOOL opened) {
     dispatch_async(writer, ^{
         if (!store) {
@@ -44,6 +46,12 @@ static void record(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind kind, B
             if (!store) { os_log_error(logger,"Cannot read statistics; preserving file"); return; }
         }
         NSMutableDictionary *app = [store[bid] isKindOfClass:NSDictionary.class] ? [store[bid] mutableCopy] : [NSMutableDictionary new];
+        if (kind == AUSMemoryExit) {
+            NSString *day = AUSPeriodKeys(from)[0];
+            NSInteger n = [app[@"killDay"] isEqual:day] ? [app[@"killToday"] integerValue] : 0;
+            app[@"killDay"] = day;
+            app[@"killToday"] = @(n + 1);
+        }
         if (opened) {
             NSString *day = AUSPeriodKeys(from)[0];
             NSNumber *count = app[@"openToday"];
@@ -141,6 +149,30 @@ static void playbackAt(NSDate *now, double tick, NSString *next) {
 // Track only instances previously seen in the foreground. PID changes end a session.
 static NSMutableDictionary<NSString *,NSNumber *> *residentPIDs;
 static NSMutableDictionary<NSString *,NSDate *> *backgroundStarts;
+// One queue per observed background instance. Closing it drops its subscription.
+static NSMutableDictionary<NSString *, NSNumber *> *exitQueues;
+static void checkBackgroundExit(NSString *bid, int pid, BOOL keepWatching, NSDate *now) {
+    NSNumber *handle = exitQueues[bid];
+    if (handle) {
+        struct kevent event;
+        struct timespec timeout = {0, 0};
+        int count = kevent(handle.intValue, NULL, 0, &event, 1, &timeout);
+        if (count == 1 && enabled && !(event.flags & EV_ERROR) && (event.fflags & NOTE_EXIT) && (event.data & NOTE_EXIT_MEMORY))
+            record(bid, now, now, AUSMemoryExit, NO);
+        if (keepWatching && count == 0) return;
+        close(handle.intValue);
+        [exitQueues removeObjectForKey:bid];
+        return;
+    }
+    if (!keepWatching) return;
+    int fd = kqueue();
+    if (fd < 0) return;
+    struct kevent change;
+    EV_SET(&change, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT | NOTE_EXIT_DETAIL, 0, NULL);
+    if (kevent(fd, &change, 1, NULL, 0, NULL) < 0) { close(fd); return; }
+    if (!exitQueues) exitQueues = [NSMutableDictionary new];
+    exitQueues[bid] = @(fd);
+}
 static NSDate *residenceLast;
 static double residenceTick;
 static int applicationPID(NSString *bid) {
@@ -158,6 +190,7 @@ static void residenceAt(NSDate *now, double tick, NSString *frontID, int (^looku
     for (NSString *bid in residentPIDs.allKeys) {
         BOOL same = enabled && lookup(bid) == residentPIDs[bid].intValue;
         BOOL foreground = [bid isEqual:frontID];
+        checkBackgroundExit(bid, residentPIDs[bid].intValue, same && !foreground, now);
         NSDate *since = backgroundStarts[bid];
         NSDate *end = same && !clockChanged ? now : residenceLast;
         if (since && (!same || foreground || clockChanged || [now timeIntervalSinceDate:since] >= 60)) {
@@ -188,7 +221,7 @@ static BOOL clearRecent(void) {
     for (NSString *key in original) {
         if (![original[key] isKindOfClass:NSDictionary.class]) return NO;
         NSMutableDictionary *row = [original[key] mutableCopy];
-        for (NSString *field in @[@"today", @"week", @"month", @"playToday", @"openToday", @"bgToday"]) row[field] = @0;
+        for (NSString *field in @[@"today", @"week", @"month", @"playToday", @"openToday", @"bgToday", @"killToday"]) row[field] = @0;
         next[key] = row;
     }
     if (![next writeToFile:AUSStatsPath atomically:YES]) return NO;
