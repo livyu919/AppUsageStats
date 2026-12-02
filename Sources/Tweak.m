@@ -114,7 +114,7 @@ static void sampleAt(NSDate *now, NSTimeInterval tick, NSString *next) {
     BOOL entering = next && ![next isEqual:current];
     double elapsed = tick-lastTick;
     BOOL gap = previous && (elapsed>5 || fabs([now timeIntervalSinceDate:previous]-elapsed)>1);
-    if (current && (gap || ![next isEqual:current] || [now timeIntervalSinceDate:start]>=60)) {
+    if (current && (gap || ![next isEqual:current] || [now timeIntervalSinceDate:start]>=15)) {
         record(current,start,gap ? previous : now, NO, NO);
         current=nil; start=nil;
     }
@@ -259,7 +259,13 @@ static void aus_init(void) {
         writer=dispatch_queue_create("com.test.appusagestats.writer",DISPATCH_QUEUE_SERIAL);
         timer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
         dispatch_source_set_event_handler(timer, ^{ sample(); });
-        static int token, resetToken;
+        static int token, resetToken, frontToken, lockToken;
+        void (^updateForeground)(int) = ^(int unused) {
+            (void)unused;
+            if (enabled) sampleAt(NSDate.date, NSProcessInfo.processInfo.systemUptime, front());
+        };
+        notify_register_dispatch("com.apple.springboard.frontmostapplicationchanged", &frontToken, dispatch_get_main_queue(), updateForeground);
+        notify_register_dispatch("com.apple.springboard.lockstate", &lockToken, dispatch_get_main_queue(), updateForeground);
         notify_register_dispatch("com.test.appusagestats/reset", &resetToken, dispatch_get_main_queue(), ^(int t){
             CFStringRef domain = CFSTR("com.test.appusagestats");
             CFPreferencesAppSynchronize(domain);
