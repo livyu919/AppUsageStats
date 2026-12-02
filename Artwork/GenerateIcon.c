@@ -9,7 +9,7 @@ static void chunk(FILE *f,const char *tag,unsigned char *data,size_t n){ u32(f,n
 static int rounded(double x,double y,double l,double t,double w,double h,double r){ double a=fmax(fabs(x-l-w/2)-w/2+r,0), b=fmax(fabs(y-t-h/2)-h/2+r,0);return a*a+b*b<=r*r; }
 static int render(int n,const char *path){ size_t stride=1+4*n,size=stride*n; unsigned char *raw=calloc(1,size); if(!raw)return 1;
  for(int y=0;y<n;y++)for(int x=0;x<n;x++){double rgb[3]={0};int hits=0;for(int j=0;j<4;j++)for(int i=0;i<4;i++){double a=(x+(i+.5)/4)/n,b=(y+(j+.5)/4)/n;if(!rounded(a,b,0,0,1,1,.22))continue; hits++;double k=(a+b)*.5;double c[]={220-55*k,239-20*k,213-43*k};
- if(rounded(a,b,.262,.12,.476,.76,.09)){c[0]=29;c[1]=55;c[2]=57;}
+ if(rounded(a,b,.273,.131,.454,.738,.079)){c[0]=29;c[1]=55;c[2]=57;}
  if(rounded(a,b,.305,.166,.39,.668,.055)){c[0]=244;c[1]=251;c[2]=236;}
  if(rounded(a,b,.428,.18,.144,.035,.017)){c[0]=29;c[1]=55;c[2]=57;}
  double dx=a-.5,dy=b-.51;
