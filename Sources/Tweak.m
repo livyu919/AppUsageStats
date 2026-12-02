@@ -20,7 +20,10 @@
 - (id)applicationWithBundleIdentifier:(NSString *)identifier;
 - (int)processID;
 - (id)process;
+- (id)processState;
 - (int)pid;
++ (id)predicateMatchingBundleIdentifier:(NSString *)identifier;
++ (id)handleForPredicate:(id)predicate error:(NSError **)error;
 @end
 
 static os_log_t logger;
@@ -182,7 +185,18 @@ static int applicationPID(NSString *bid) {
     id process = [app respondsToSelector:@selector(process)] ? [app process] : nil;
     int pid = [process respondsToSelector:@selector(pid)] ? [process pid] : 0;
     if (pid <= 0 && [app respondsToSelector:@selector(processID)]) pid = [app processID];
-    return pid;
+    if (pid <= 0 && [app respondsToSelector:@selector(processState)]) {
+        id state = [app processState];
+        if ([state respondsToSelector:@selector(pid)]) pid = [state pid];
+    }
+    if (pid > 0) return pid;
+    Class predicates = NSClassFromString(@"RBSProcessPredicate");
+    Class handles = NSClassFromString(@"RBSProcessHandle");
+    if (![predicates respondsToSelector:@selector(predicateMatchingBundleIdentifier:)] ||
+        ![handles respondsToSelector:@selector(handleForPredicate:error:)]) return 0;
+    id predicate = [predicates predicateMatchingBundleIdentifier:bid];
+    id handle = predicate ? [handles handleForPredicate:predicate error:NULL] : nil;
+    return [handle respondsToSelector:@selector(pid)] ? [handle pid] : 0;
 }
 static void residenceAt(NSDate *now, double tick, NSString *frontID, int (^lookup)(NSString *)) {
     if (!residentPIDs) { residentPIDs = [NSMutableDictionary new]; backgroundStarts = [NSMutableDictionary new]; }
