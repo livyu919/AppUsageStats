@@ -27,7 +27,7 @@ static NSTimeInterval lastTick;
 
 // Writer queue only. Retain dirty data on a transient write failure.
 static NSMutableDictionary *store;
-static void record(NSString *bid, NSDate *from, NSDate *to, BOOL playback) {
+static void record(NSString *bid, NSDate *from, NSDate *to, BOOL playback, BOOL opened) {
     dispatch_async(writer, ^{
         if (!store) {
             NSError *error = nil;
@@ -39,6 +39,13 @@ static void record(NSString *bid, NSDate *from, NSDate *to, BOOL playback) {
             if (!store) { os_log_error(logger,"Cannot read statistics; preserving file"); return; }
         }
         NSMutableDictionary *app = [store[bid] isKindOfClass:NSDictionary.class] ? [store[bid] mutableCopy] : [NSMutableDictionary new];
+        if (opened) {
+            NSString *day = AUSPeriodKeys(from)[0];
+            NSNumber *count = app[@"openToday"];
+            NSInteger prior = [app[@"openDay"] isEqual:day] && [count isKindOfClass:NSNumber.class] ? count.integerValue : 0;
+            app[@"openDay"] = day;
+            app[@"openToday"] = @(prior + 1);
+        }
         NSCalendar *calendar = AUSCalendar();
         for (NSDate *cursor = from; [cursor compare:to] == NSOrderedAscending;) {
             NSDate *midnight = [calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:[calendar startOfDayForDate:cursor] options:0];
@@ -82,13 +89,15 @@ static NSString *front(void) {
 }
 static NSDate *previous;
 static void sampleAt(NSDate *now, NSTimeInterval tick, NSString *next) {
+    BOOL entering = next && ![next isEqual:current];
     double elapsed = tick-lastTick;
     BOOL gap = previous && (elapsed>5 || fabs([now timeIntervalSinceDate:previous]-elapsed)>1);
     if (current && (gap || ![next isEqual:current] || [now timeIntervalSinceDate:start]>=60)) {
-        record(current,start,gap ? previous : now, NO);
+        record(current,start,gap ? previous : now, NO, NO);
         current=nil; start=nil;
     }
     if (!current && next) { current=[next copy]; start=now; }
+    if (entering) record(next,now,now,NO,YES);
     previous=now; lastTick=tick;
 }
 static NSString *musicPlayer(void) {
@@ -113,7 +122,7 @@ static double playTick;
 static void playbackAt(NSDate *now, double tick, NSString *next) {
     BOOL gap = playLast && (tick-playTick > 5 || fabs([now timeIntervalSinceDate:playLast]-(tick-playTick)) > 1);
     if (player && (gap || ![next isEqual:player] || [now timeIntervalSinceDate:playStart]>=60)) {
-        record(player,playStart,gap ? playLast : now, YES); player=nil;
+        record(player,playStart,gap ? playLast : now, YES, NO); player=nil;
     }
     if (!player && next) { player=[next copy]; playStart=now; }
     playLast=now; playTick=tick;
@@ -131,7 +140,7 @@ static BOOL clearRecent(void) {
     for (NSString *key in original) {
         if (![original[key] isKindOfClass:NSDictionary.class]) return NO;
         NSMutableDictionary *row = [original[key] mutableCopy];
-        for (NSString *field in @[@"today", @"week", @"month", @"playToday"]) row[field] = @0;
+        for (NSString *field in @[@"today", @"week", @"month", @"playToday", @"openToday"]) row[field] = @0;
         next[key] = row;
     }
     if (![next writeToFile:AUSStatsPath atomically:YES]) return NO;

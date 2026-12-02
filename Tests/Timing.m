@@ -60,6 +60,14 @@ int main(void) { @autoreleasepool {
     dispatch_sync(writer, ^{store=nil; if (!clearRecent()) exit(2);});
     expect(@"A",0,0,0,62); playcheck(@"N",0);
     point(64,@"A"); point(66,nil); expect(@"A",2,2,2,64);
+    reset(12,2,23,58,58); point(0,@"A");
+    for (int t=2;t<=64;t+=2) point(t,@"A");
+    dispatch_sync(writer, ^{ if (![store[@"A"][@"openToday"] isEqual:@1] || ![store[@"A"][@"openDay"] isEqual:AUSPeriodKeys(at(0))[0]]) exit(3); });
+    point(66,@"B"); point(68,@"A"); point(70,nil); point(72,@"A"); point(82,@"A"); media(82,@"M"); media(84,nil);
+    dispatch_sync(writer, ^{ NSDictionary *disk=[NSDictionary dictionaryWithContentsOfFile:fixture];
+        if (![disk[@"A"][@"openToday"] isEqual:@2] || ![disk[@"A"][@"openDay"] isEqual:AUSPeriodKeys(at(72))[0]] || ![disk[@"B"][@"openToday"] isEqual:@1] || disk[@"M"][@"openToday"]) exit(4);
+        if (!clearRecent() || ![store[@"A"][@"openToday"] isEqual:@0]) exit(5);
+    });
     [[NSFileManager defaultManager] removeItemAtPath:@(dir) error:NULL];
     printf("PASS %d persisted counter checks\n",checks); return 0;
 } }

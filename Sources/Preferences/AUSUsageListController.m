@@ -19,6 +19,7 @@
 @implementation AUSUsageListController {
     UITableView *_table;
     NSDictionary *_records, *_times, *_plays;
+    NSString *_displayDay;
     NSArray<NSString *> *_ids;
     NSMutableDictionary *_names;
     NSString *_message;
@@ -72,7 +73,7 @@
     [self presentViewController:a animated:YES completion:nil];
 }
 - (void)confirmClear {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"清除近期使用时间？" message:@"今日、本周、本月时长和今日播放时长将归零，今日分类和应用排行也会清空。保留历史累计，此操作不可撤销。" preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"清除近期使用时间？" message:@"今日、本周、本月时长、今日播放时长和今日打开次数将归零，今日分类和应用排行也会清空。保留历史累计，此操作不可撤销。" preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"清除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
         self->_clear.enabled = NO;
@@ -112,6 +113,7 @@
     NSArray *keyFields = @[@"dayKey", @"weekKey", @"monthKey"];
     NSDate *now = NSDate.date;
     NSArray *keys = AUSPeriodKeys(now);
+    _displayDay = keys[0];
     NSDateComponents *day = [AUSCalendar() components:NSCalendarUnitWeekday | NSCalendarUnitDay fromDate:now];
     memset(_averages, 0, sizeof(_averages));
     memset(_categories, 0, sizeof(_categories));
@@ -226,6 +228,10 @@ static UIColor *RankColor(NSUInteger rank) {
         UIStackView *text = [UIStackView new]; text.axis = UILayoutConstraintAxisVertical; text.spacing = 4;
         [stack addArrangedSubview:text]; [text addArrangedSubview:name];
         NSString *detail = [NSString stringWithFormat:@"%@ · %@", [_formatter stringFromTimeInterval:seconds] ?: @"0 秒", [NSNumberFormatter localizedStringFromNumber:@(share) numberStyle:NSNumberFormatterPercentStyle]];
+        NSDictionary *entry = _records[bid];
+        NSNumber *count = entry[@"openToday"];
+        NSInteger opens = [entry[@"openDay"] isEqual:_displayDay] && [count isKindOfClass:NSNumber.class] ? count.integerValue : 0;
+        detail = [detail stringByAppendingFormat:@" · 今日打开 %ld 次", (long)opens];
         [text addArrangedSubview:UsageLabel(detail, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
         double play = [_plays[bid] doubleValue];
         if (play > 0) {
