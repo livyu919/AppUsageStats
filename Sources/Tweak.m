@@ -60,6 +60,32 @@ static BOOL loadSessionStore(void) {
     return store != nil;
 }
 
+static int displayToken;
+static BOOL displayRegistered;
+// Main queue only. The writer keeps just the current local day's total.
+static NSDate *offSince;
+static void sampleDisplay(void) {
+    uint64_t state;
+    if (!displayRegistered || notify_get_state(displayToken, &state) != NOTIFY_STATUS_OK) return;
+    NSDate *now = NSDate.date;
+    BOOL off = enabled && state == 0;
+    if (offSince && (!off || [now timeIntervalSinceDate:offSince] >= 60)) {
+        NSDate *from = offSince;
+        dispatch_async(writer, ^{
+            if (!loadSessionStore()) return;
+            NSDate *midnight = [AUSCalendar() startOfDayForDate:now];
+            NSString *day = AUSPeriodKeys(now).firstObject;
+            NSDictionary *prior = store[@"__screenOff"];
+            double seconds = [day isEqual:prior[@"day"]] ? [prior[@"seconds"] doubleValue] : 0;
+            seconds += MAX(0, [now timeIntervalSinceDate:[midnight laterDate:from]]);
+            store[@"__screenOff"] = @{@"day":day, @"seconds":@(seconds)};
+            if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save screen-off time");
+        });
+        offSince = nil;
+    }
+    if (off && !offSince) offSince = now;
+}
+
 static void updateSession(NSDate *identifier, double increment) {
     NSDictionary *old = store[@"__unplugSession"];
     double seconds = [old[@"start"] isEqual:identifier] ? [old[@"seconds"] doubleValue] : 0;
@@ -335,6 +361,7 @@ static void sampleApplications(NSDate *now, double tick) {
     residenceAt(now, continuous, frontID, ^int(NSString *bid) { return applicationPID(bid); });
 }
 static void sample(void) {
+    sampleDisplay();
     NSDate *now = NSDate.date;
     double tick = NSProcessInfo.processInfo.systemUptime;
     UIDevice *device = UIDevice.currentDevice;
@@ -384,7 +411,7 @@ static BOOL clearRecent(void) {
     NSMutableDictionary *next = [original mutableCopy];
     for (NSString *key in original) {
         if (![original[key] isKindOfClass:NSDictionary.class]) return NO;
-        if ([key isEqual:@"__unplugSession"]) { [next removeObjectForKey:key]; continue; }
+        if ([key isEqual:@"__screenOff"] || [key isEqual:@"__unplugSession"]) { [next removeObjectForKey:key]; continue; }
         if ([key isEqual:AUSHistoryKey]) {
             NSMutableDictionary *history = [original[key] mutableCopy];
             NSMutableDictionary *days = [history[@"days"] mutableCopy];
@@ -447,6 +474,7 @@ static void aus_init(void) {
         for (NSString *name in @[UIDeviceBatteryStateDidChangeNotification, UIDeviceBatteryLevelDidChangeNotification]) {
             [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note){ sample(); }];
         }
+        displayRegistered = notify_register_dispatch("com.apple.iokit.hid.displayStatus", &displayToken, dispatch_get_main_queue(), ^(int unused){ (void)unused; sampleDisplay(); }) == NOTIFY_STATUS_OK;
         readSetting(); dispatch_resume(timer);
     });
 }

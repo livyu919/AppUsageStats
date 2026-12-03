@@ -438,6 +438,10 @@ static UIColor *RankColor(NSUInteger rank) {
     } else if (path.section == 1 && path.row == 0) {
         [stack addArrangedSubview:UsageLabel(@"充电使用记录", UIFontTextStyleBody, UIColor.labelColor)];
         [stack addArrangedSubview:UsageLabel(_unpluggedDetail, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
+        NSDictionary *off = _records[@"__screenOff"];
+        double seconds = [AUSPeriodKeys(NSDate.date).firstObject isEqual:off[@"day"]] ? [off[@"seconds"] doubleValue] : 0;
+        NSString *duration = [NSString stringWithFormat:@"今日息屏时长  %@", AUSMinuteSecond(seconds)];
+        [stack addArrangedSubview:UsageLabel(duration, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
     } else if (path.section < 3) {
         BOOL summary = path.section == 1;
         NSArray *titles = summary ? @[@"今日使用时长", @"本周累计", @"本月累计", @"本周日均", @"本月日均"] : @[@"游戏影音", @"通讯社交", @"系统应用", @"其他"];
