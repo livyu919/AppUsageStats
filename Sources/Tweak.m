@@ -324,7 +324,7 @@ static void restoreResidence(NSDate *now, double tick) {
 #import <sys/resource.h>
 #import <dlfcn.h>
 #import "AUSEnergy.h"
-static void residenceAt(NSDate *now, double tick, NSString *frontID, int (^lookup)(NSString *)) {
+static void residenceAt(NSDate *now, double tick, NSString *frontID, BOOL estimateEnergy, int (^lookup)(NSString *)) {
     if (!residentPIDs) {
         residentPIDs = [NSMutableDictionary new];
         backgroundStarts = [NSMutableDictionary new];
@@ -340,7 +340,7 @@ static void residenceAt(NSDate *now, double tick, NSString *frontID, int (^looku
         NSDate *end = same && !clockChanged ? now : residenceLast;
         BOOL active = same && !foreground;
         if (!same || clockChanged) [bgEnergyBases removeObjectForKey:bid];
-        if (same) sampleBGEnergy(bid, residentPIDs[bid].intValue, active, now, tick, energyBatch);
+        if (estimateEnergy && same) sampleBGEnergy(bid, residentPIDs[bid].intValue, active, now, tick, energyBatch);
         if ((since && (closingPowerInterval || !active || clockChanged || [now timeIntervalSinceDate:since] >= 60)) || (!since && active)) {
             NSDictionary *anchor = active ? backgroundAnchor(residentPIDs[bid].intValue, now, tick) : nil;
             recordWithAnchor(bid, since ?: now, since ? end : now, AUSBackground, NO, anchor);
@@ -355,15 +355,21 @@ static void residenceAt(NSDate *now, double tick, NSString *frontID, int (^looku
     saveBGEnergy(energyBatch, now);
     residenceLast = now; residenceTick = tick;
 }
-static void sampleApplications(NSDate *now, double tick) {
+static void sampleApplications(NSDate *now, double tick, BOOL estimateEnergy) {
     NSString *frontID = enabled ? front() : nil;
-    if (current && ![current isEqual:frontID]) sampleEnergy(current, now, tick, YES);
+    if (!estimateEnergy) {
+        // Only commit through the last eligible reading. Never bridge a charging interval.
+        sampleEnergy(nil, now, tick, YES);
+        [bgEnergyBases removeAllObjects];
+    } else if (current && ![current isEqual:frontID]) {
+        sampleEnergy(current, now, tick, YES);
+    }
     sampleAt(now,tick,frontID);
-    sampleEnergy(frontID, now, tick, NO);
+    if (estimateEnergy) sampleEnergy(frontID, now, tick, NO);
     static mach_timebase_info_data_t scale;
     if (!scale.denom) mach_timebase_info(&scale);
     double continuous = (double)mach_continuous_time() * scale.numer / scale.denom / 1e9;
-    residenceAt(now, continuous, frontID, ^int(NSString *bid) { return applicationPID(bid); });
+    residenceAt(now, continuous, frontID, estimateEnergy, ^int(NSString *bid) { return applicationPID(bid); });
 }
 static void sample(void) {
     sampleDisplay();
@@ -396,7 +402,8 @@ static void sample(void) {
         countingSince = now;
         countingTime = YES;
     }
-    sampleApplications(now, tick);
+    BOOL estimateEnergy = enabled && state == UIDeviceBatteryStateUnplugged && level > 0.30f && level <= 1.0f;
+    sampleApplications(now, tick, estimateEnergy);
     playbackAt(now,tick,enabled ? musicPlayer() : nil);
     if (!sessionEligible) sessionIntervalStart = nil;
     if (next == AUSPlugged || next == AUSRejected) sessionStart = nil;
