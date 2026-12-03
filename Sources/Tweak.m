@@ -402,7 +402,7 @@ static void sample(void) {
         countingSince = now;
         countingTime = YES;
     }
-    BOOL estimateEnergy = enabled && state == UIDeviceBatteryStateUnplugged && level > 0.30f && level <= 1.0f;
+    BOOL estimateEnergy = enabled && state == UIDeviceBatteryStateUnplugged && level > 0.20f && level <= 1.0f;
     sampleApplications(now, tick, estimateEnergy);
     playbackAt(now,tick,enabled ? musicPlayer() : nil);
     if (!sessionEligible) sessionIntervalStart = nil;
