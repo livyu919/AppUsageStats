@@ -199,7 +199,8 @@ static NSString *AUSEnergyText(NSDictionary *record) {
     NSArray<NSString *> *_ids;
     NSMutableDictionary *_names;
     NSString *_message;
-    NSTimeInterval _total, _averages[5], _unplugged, _categories[4];
+    NSTimeInterval _total, _averages[5], _categories[4];
+    NSString *_unpluggedDetail;
     NSDateComponentsFormatter *_formatter;
     UIBarButtonItem *_clear;
     int _ok, _fail;
@@ -297,7 +298,15 @@ static NSString *AUSEnergyText(NSDictionary *record) {
     _todayHistory = [today isKindOfClass:NSDictionary.class] ? today : nil;
     NSDateComponents *day = [AUSCalendar() components:NSCalendarUnitWeekday | NSCalendarUnitDay fromDate:now];
     NSDictionary *session = _records[@"__unplugSession"];
-    _unplugged = [session isKindOfClass:NSDictionary.class] ? [session[@"seconds"] doubleValue] : 0;
+    _unpluggedDetail = @"暂无拔线记录\n电量达到 30% 后拔线，前 10 秒不计入使用时长。";
+    if ([session isKindOfClass:NSDictionary.class]) {
+        NSDate *start = session[@"start"];
+        NSNumber *seconds = session[@"seconds"];
+        if ([start isKindOfClass:NSDate.class] && [seconds isKindOfClass:NSNumber.class] && isfinite(seconds.doubleValue) && seconds.doubleValue >= 0) {
+            NSString *when = [NSDateFormatter localizedStringFromDate:start dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle];
+            _unpluggedDetail = [NSString stringWithFormat:@"前台使用 %@\n最近一次拔线 %@", AUSMinuteSecond(seconds.doubleValue), when];
+        }
+    }
     memset(_averages, 0, sizeof(_averages));
     memset(_categories, 0, sizeof(_categories));
     NSMutableDictionary *times = [NSMutableDictionary dictionary];
@@ -420,8 +429,7 @@ static UIColor *RankColor(NSUInteger rank) {
         [stack addArrangedSubview:UsageLabel(_message, UIFontTextStyleBody, UIColor.secondaryLabelColor)];
     } else if (path.section == 1 && path.row == 0) {
         [stack addArrangedSubview:UsageLabel(@"充电使用记录", UIFontTextStyleBody, UIColor.labelColor)];
-        NSString *detail = [NSString stringWithFormat:@"最近一次拔线后前台使用 %@", AUSMinuteSecond(_unplugged)];
-        [stack addArrangedSubview:UsageLabel(detail, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
+        [stack addArrangedSubview:UsageLabel(_unpluggedDetail, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
     } else if (path.section < 3) {
         BOOL summary = path.section == 1;
         NSArray *titles = summary ? @[@"今日使用时长", @"本周累计", @"本月累计", @"本周日均", @"本月日均"] : @[@"游戏影音", @"通讯社交", @"系统应用", @"其他"];
