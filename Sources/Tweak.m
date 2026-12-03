@@ -33,7 +33,12 @@
 static os_log_t logger;
 static dispatch_queue_t writer;
 static dispatch_source_t timer;
+#import "AUSPowerGate.h"
 static BOOL enabled;
+static AUSPowerPhase powerPhase;
+static BOOL countingTime;
+static NSDate *countingSince;
+static BOOL closingPowerInterval;
 static NSString *current;
 static NSDate *start;
 static NSTimeInterval lastTick;
@@ -43,6 +48,14 @@ static NSMutableDictionary *store;
 
 typedef NS_ENUM(NSInteger, AUSUsageKind) { AUSForeground, AUSPlayback, AUSBackground, AUSMemoryExit };
 static void recordDetail(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind kind, BOOL opened, NSDictionary *anchor, NSDate *useDate) {
+    // Snapshot the eligible interval on the main queue before handing it to the writer.
+    if (kind != AUSMemoryExit && [to compare:from] == NSOrderedDescending) {
+        if (!countingTime) from = to;
+        else if (countingSince && [from compare:countingSince] == NSOrderedAscending)
+            from = [countingSince earlierDate:to];
+        if ([from isEqual:to]) useDate = nil;
+        else if (useDate && [useDate compare:from] == NSOrderedAscending) useDate = from;
+    }
     dispatch_async(writer, ^{
         if (!store) {
             NSError *error = nil;
@@ -137,11 +150,11 @@ static void sampleAt(NSDate *now, NSTimeInterval tick, NSString *next) {
     BOOL entering = next && ![next isEqual:current];
     double elapsed = tick-lastTick;
     BOOL gap = previous && (elapsed>5 || fabs([now timeIntervalSinceDate:previous]-elapsed)>1);
-    if (current && (gap || ![next isEqual:current] || [now timeIntervalSinceDate:start]>=15)) {
+    if (current && (closingPowerInterval || gap || ![next isEqual:current] || [now timeIntervalSinceDate:start]>=15)) {
         NSDate *end = gap ? previous : now;
         BOOL used = [end compare:start] == NSOrderedDescending;
         recordDetail(current,start,end,AUSForeground,NO,nil,used ? pendingUse : nil);
-        if (used) pendingUse=nil;
+        if (used && countingTime && (!countingSince || [end compare:countingSince] == NSOrderedDescending)) pendingUse=nil;
         current=nil; start=nil;
     }
     if (!current && next) { current=[next copy]; start=now; }
@@ -174,7 +187,7 @@ static NSDate *playStart, *playLast;
 static double playTick;
 static void playbackAt(NSDate *now, double tick, NSString *next) {
     BOOL gap = playLast && (tick-playTick > 5 || fabs([now timeIntervalSinceDate:playLast]-(tick-playTick)) > 1);
-    if (player && (gap || ![next isEqual:player] || [now timeIntervalSinceDate:playStart]>=60)) {
+    if (player && (closingPowerInterval || gap || ![next isEqual:player] || [now timeIntervalSinceDate:playStart]>=60)) {
         record(player,playStart,gap ? playLast : now, YES, NO); player=nil;
     }
     if (!player && next) { player=[next copy]; playStart=now; }
@@ -274,7 +287,7 @@ static void residenceAt(NSDate *now, double tick, NSString *frontID, int (^looku
         NSDate *since = backgroundStarts[bid];
         NSDate *end = same && !clockChanged ? now : residenceLast;
         BOOL active = same && !foreground;
-        if ((since && (!active || clockChanged || [now timeIntervalSinceDate:since] >= 60)) || (!since && active)) {
+        if ((since && (closingPowerInterval || !active || clockChanged || [now timeIntervalSinceDate:since] >= 60)) || (!since && active)) {
             NSDictionary *anchor = active ? backgroundAnchor(residentPIDs[bid].intValue, now, tick) : nil;
             recordWithAnchor(bid, since ?: now, since ? end : now, AUSBackground, NO, anchor);
             backgroundStarts[bid] = active ? now : nil;
@@ -303,8 +316,24 @@ static void sampleApplications(NSDate *now, double tick) {
 static void sample(void) {
     NSDate *now = NSDate.date;
     double tick = NSProcessInfo.processInfo.systemUptime;
+    UIDevice *device = UIDevice.currentDevice;
+    UIDeviceBatteryState state = device.batteryState;
+    AUSPowerPhase next = AUSNextPowerPhase(powerPhase, state, device.batteryLevel);
+    BOOL eligible = next == AUSCounting && state == UIDeviceBatteryStateUnplugged;
+    closingPowerInterval = countingTime && !eligible;
+    if (eligible && !countingTime) {
+        countingSince = now;
+        countingTime = YES;
+    }
     sampleApplications(now, tick);
     playbackAt(now,tick,enabled ? musicPlayer() : nil);
+    countingTime = eligible;
+    closingPowerInterval = NO;
+    if (next != powerPhase) {
+        powerPhase = next;
+        CFPreferencesSetAppValue(CFSTR("TimingPowerPhase"), (__bridge CFNumberRef)@(next), CFSTR("com.test.appusagestats"));
+        CFPreferencesAppSynchronize(CFSTR("com.test.appusagestats"));
+    }
 }
 // Writer only: commit the replacement before changing the in-memory counters.
 static BOOL clearRecent(void) {
@@ -349,7 +378,7 @@ static void aus_init(void) {
         static int token, resetToken, frontToken, lockToken;
         void (^updateForeground)(int) = ^(int unused) {
             (void)unused;
-            if (enabled) sampleApplications(NSDate.date, NSProcessInfo.processInfo.systemUptime);
+            if (enabled) sample();
         };
         notify_register_dispatch("com.apple.springboard.frontmostapplicationchanged", &frontToken, dispatch_get_main_queue(), updateForeground);
         notify_register_dispatch("com.apple.springboard.lockstate", &lockToken, dispatch_get_main_queue(), updateForeground);
@@ -366,6 +395,13 @@ static void aus_init(void) {
             dispatch_async(writer, ^{ BOOL ok = clearRecent(); notify_post(ok ? "com.test.appusagestats/resetOK" : "com.test.appusagestats/resetFailed"); });
         });
         notify_register_dispatch("com.test.appusagestats/settings", &token, dispatch_get_main_queue(), ^(int t){ (void)t; readSetting(); });
+        UIDevice.currentDevice.batteryMonitoringEnabled = YES;
+        Boolean valid = false;
+        CFIndex saved = CFPreferencesGetAppIntegerValue(CFSTR("TimingPowerPhase"), CFSTR("com.test.appusagestats"), &valid);
+        powerPhase = valid && saved >= AUSWaiting && saved <= AUSCounting ? (AUSPowerPhase)saved : AUSWaiting;
+        for (NSString *name in @[UIDeviceBatteryStateDidChangeNotification, UIDeviceBatteryLevelDidChangeNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note){ sample(); }];
+        }
         readSetting(); dispatch_resume(timer);
     });
 }
