@@ -219,7 +219,13 @@ static NSString *musicPlayer(void) {
         if (!music) {
             NSString *name = [proxy respondsToSelector:@selector(localizedName)] ? [proxy localizedName] : nil;
             if (!name.length && [app respondsToSelector:@selector(localizedName)]) name = [app localizedName];
-            music = [[name.lowercaseString stringByReplacingOccurrencesOfString:@" " withString:@""] containsString:@"有声小说fm"];
+            NSString *compactName = [name.lowercaseString stringByReplacingOccurrencesOfString:@" " withString:@""];
+            for (NSString *label in @[@"有声小说", @"喜马拉雅", @"懒人听书", @"懒人畅听", @"番茄畅听"]) {
+                if ([compactName containsString:label]) {
+                    music = YES;
+                    break;
+                }
+            }
         }
     }
     return music ? bid : nil;

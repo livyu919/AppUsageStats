@@ -335,19 +335,18 @@ static NSString *AUSEnergyText(NSDictionary *record, BOOL percentage) {
             NSNumber *n = entry[fields[i]];
             if ([entry[keyFields[i]] isEqual:keys[i]] && [n isKindOfClass:NSNumber.class] && isfinite(n.doubleValue) && n.doubleValue > 0) _averages[i] += n.doubleValue;
         }
+        NSNumber *play = entry[@"playToday"];
+        BOOL hasPlayback = [entry[@"playDay"] isEqual:keys[0]] && [play isKindOfClass:NSNumber.class] && isfinite(play.doubleValue) && play.doubleValue > 0;
+        if (hasPlayback) plays[bid] = play;
         NSNumber *amount = entry[@"today"];
         if (![entry[@"dayKey"] isEqual:keys[0]] || ![amount isKindOfClass:NSNumber.class] || !isfinite(amount.doubleValue) || amount.doubleValue <= 0) {
             BOOL background = [entry[@"bgDay"] isEqual:keys[0]] && [entry[@"bgToday"] doubleValue] > 0;
             BOOL reclaimed = [entry[@"killDay"] isEqual:keys[0]] && [entry[@"killToday"] integerValue] > 0;
-            if (!background && !reclaimed) continue;
+            if (!background && !reclaimed && !hasPlayback) continue;
             amount = @0;
         }
         times[bid] = amount; _total += amount.doubleValue;
         _categories[[self categoryForID:bid]] += amount.doubleValue;
-        if ([entry[@"playDay"] isEqual:keys[0]]) {
-            NSNumber *play = entry[@"playToday"];
-            if ([play isKindOfClass:NSNumber.class] && isfinite(play.doubleValue) && play.doubleValue > 0) plays[bid] = play;
-        }
     }
     _averages[3] = _averages[1] / ((day.weekday + 5) % 7 + 1);
     _averages[4] = _averages[2] / MAX(1, day.day);
