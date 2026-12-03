@@ -39,8 +39,6 @@ static AUSPowerPhase powerPhase;
 static BOOL countingTime;
 static NSDate *countingSince;
 static BOOL closingPowerInterval;
-static BOOL countingForeground;
-static NSDate *foregroundSince;
 static NSString *current;
 static NSDate *start;
 static NSTimeInterval lastTick;
@@ -51,12 +49,10 @@ static NSMutableDictionary *store;
 typedef NS_ENUM(NSInteger, AUSUsageKind) { AUSForeground, AUSPlayback, AUSBackground, AUSMemoryExit };
 static void recordDetail(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind kind, BOOL opened, NSDictionary *anchor, NSDate *useDate) {
     // Snapshot the eligible interval on the main queue before handing it to the writer.
-    if (kind != AUSMemoryExit && [to compare:from] == NSOrderedDescending) {
-        BOOL active = kind == AUSForeground ? countingForeground : countingTime;
-        NSDate *since = kind == AUSForeground ? foregroundSince : countingSince;
-        if (!active) from = to;
-        else if (since && [from compare:since] == NSOrderedAscending)
-            from = [since earlierDate:to];
+    if ((kind == AUSBackground || kind == AUSPlayback) && [to compare:from] == NSOrderedDescending) {
+        if (!countingTime) from = to;
+        else if (countingSince && [from compare:countingSince] == NSOrderedAscending)
+            from = [countingSince earlierDate:to];
         if ([from isEqual:to]) useDate = nil;
         else if (useDate && [useDate compare:from] == NSOrderedAscending) useDate = from;
     }
@@ -163,7 +159,7 @@ static void sampleAt(NSDate *now, NSTimeInterval tick, NSString *next) {
         NSDate *end = gap ? previous : now;
         BOOL used = [end compare:start] == NSOrderedDescending;
         recordDetail(current,start,end,AUSForeground,NO,nil,used ? pendingUse : nil);
-        if (used && countingForeground && (!foregroundSince || [end compare:foregroundSince] == NSOrderedDescending)) pendingUse=nil;
+        if (used) pendingUse=nil;
         current=nil; start=nil;
     }
     if (!current && next) { current=[next copy]; start=now; }
@@ -329,20 +325,13 @@ static void sample(void) {
     UIDeviceBatteryState state = device.batteryState;
     AUSPowerPhase next = AUSNextPowerPhase(powerPhase, state, device.batteryLevel);
     BOOL eligible = next == AUSCounting && state == UIDeviceBatteryStateUnplugged;
-    BOOL plugged = state == UIDeviceBatteryStateCharging || state == UIDeviceBatteryStateFull;
-    BOOL foregroundEligible = plugged || eligible;
-    closingPowerInterval = (countingTime && !eligible) || (countingForeground && !foregroundEligible);
-    if (foregroundEligible && !countingForeground) {
-        foregroundSince = now;
-        countingForeground = YES;
-    }
+    closingPowerInterval = countingTime && !eligible;
     if (eligible && !countingTime) {
         countingSince = now;
         countingTime = YES;
     }
     sampleApplications(now, tick);
     playbackAt(now,tick,enabled ? musicPlayer() : nil);
-    countingForeground = foregroundEligible;
     countingTime = eligible;
     closingPowerInterval = NO;
     if (next != powerPhase) {
