@@ -110,6 +110,9 @@ static void recordDetail(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind k
                 NSString *period = (@[@"dayKey",@"weekKey",@"monthKey"])[i];
                 NSString *amount = (@[@"today",@"week",@"month"])[i];
                 BOOL same = [app[period] isEqual:keys[i]];
+                NSString *unplugged = (@[@"unpluggedToday", @"unpluggedWeek", @"unpluggedMonth"])[i];
+                double priorUnplugged = same ? [app[unplugged] doubleValue] : 0;
+                app[unplugged] = @(priorUnplugged + (kind == AUSForeground ? seconds : 0));
                 if (!app[period]) { // Preserve counters from the original schema when current.
                     NSNumber *stamp = app[(@[@"lastResetDay",@"lastResetWeek",@"lastResetMonth"])[i]];
                     if ([stamp isKindOfClass:NSNumber.class]) same = [AUSPeriodKeys([NSDate dateWithTimeIntervalSince1970:stamp.doubleValue])[i] isEqual:keys[i]];
@@ -351,7 +354,7 @@ static BOOL clearRecent(void) {
             continue;
         }
         NSMutableDictionary *row = [original[key] mutableCopy];
-        for (NSString *field in @[@"today", @"week", @"month", @"playToday", @"openToday", @"bgToday", @"killToday"]) row[field] = @0;
+        for (NSString *field in @[@"today", @"week", @"month", @"playToday", @"openToday", @"bgToday", @"killToday", @"unpluggedToday", @"unpluggedWeek", @"unpluggedMonth"]) row[field] = @0;
         next[key] = row;
     }
     if (![next writeToFile:AUSStatsPath atomically:YES]) return NO;

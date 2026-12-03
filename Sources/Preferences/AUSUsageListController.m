@@ -199,7 +199,7 @@ static NSString *AUSEnergyText(NSDictionary *record) {
     NSArray<NSString *> *_ids;
     NSMutableDictionary *_names;
     NSString *_message;
-    NSTimeInterval _total, _averages[5], _categories[4];
+    NSTimeInterval _total, _averages[5], _unplugged[3], _categories[4];
     NSDateComponentsFormatter *_formatter;
     UIBarButtonItem *_clear;
     int _ok, _fail;
@@ -296,6 +296,8 @@ static NSString *AUSEnergyText(NSDictionary *record) {
     NSDictionary *today = AUSHistoryDays(_records, keys[2])[_displayDay];
     _todayHistory = [today isKindOfClass:NSDictionary.class] ? today : nil;
     NSDateComponents *day = [AUSCalendar() components:NSCalendarUnitWeekday | NSCalendarUnitDay fromDate:now];
+    memset(_unplugged, 0, sizeof(_unplugged));
+    NSArray *unpluggedFields = @[@"unpluggedToday", @"unpluggedWeek", @"unpluggedMonth"];
     memset(_averages, 0, sizeof(_averages));
     memset(_categories, 0, sizeof(_categories));
     NSMutableDictionary *times = [NSMutableDictionary dictionary];
@@ -306,6 +308,8 @@ static NSString *AUSEnergyText(NSDictionary *record) {
         NSDictionary *entry = _records[bid];
         if (![entry isKindOfClass:NSDictionary.class]) continue;
         for (NSUInteger i = 0; i < 3; i++) {
+            NSNumber *unplugged = entry[unpluggedFields[i]];
+            if ([entry[keyFields[i]] isEqual:keys[i]] && [unplugged isKindOfClass:NSNumber.class] && isfinite(unplugged.doubleValue) && unplugged.doubleValue > 0) _unplugged[i] += unplugged.doubleValue;
             NSNumber *n = entry[fields[i]];
             if ([entry[keyFields[i]] isEqual:keys[i]] && [n isKindOfClass:NSNumber.class] && isfinite(n.doubleValue) && n.doubleValue > 0) _averages[i] += n.doubleValue;
         }
@@ -350,7 +354,7 @@ static UILabel *UsageLabel(NSString *text, UIFontTextStyle style, UIColor *color
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
     if (_message) return section == 0 ? 2 : 1;
     if (section == 0) return 2;
-    return section == 1 ? 5 : section == 2 ? 4 : _ids.count;
+    return section == 1 ? 6 : section == 2 ? 4 : _ids.count;
 }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section { if (_message || section == 0) return nil;
     if (section == 2) return @"今日 · 分类使用时长";
@@ -416,12 +420,17 @@ static UIColor *RankColor(NSUInteger rank) {
     [NSLayoutConstraint activateConstraints:@[[stack.leadingAnchor constraintEqualToAnchor:margin.leadingAnchor], [stack.trailingAnchor constraintEqualToAnchor:margin.trailingAnchor], [stack.topAnchor constraintEqualToAnchor:margin.topAnchor constant:4], [stack.bottomAnchor constraintEqualToAnchor:margin.bottomAnchor constant:-4]]];
     if (_message) {
         [stack addArrangedSubview:UsageLabel(_message, UIFontTextStyleBody, UIColor.secondaryLabelColor)];
+    } else if (path.section == 1 && path.row == 0) {
+        [stack addArrangedSubview:UsageLabel(@"充电使用记录", UIFontTextStyleBody, UIColor.labelColor)];
+        NSString *detail = [NSString stringWithFormat:@"拔线后前台使用\n今日 %@ · 本周 %@ · 本月 %@", AUSMinuteSecond(_unplugged[0]), AUSMinuteSecond(_unplugged[1]), AUSMinuteSecond(_unplugged[2])];
+        [stack addArrangedSubview:UsageLabel(detail, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
     } else if (path.section < 3) {
         BOOL summary = path.section == 1;
         NSArray *titles = summary ? @[@"今日使用时长", @"本周累计", @"本月累计", @"本周日均", @"本月日均"] : @[@"游戏影音", @"通讯社交", @"系统应用", @"其他"];
-        NSTimeInterval value = summary ? _averages[path.row] : _categories[path.row];
+        NSInteger index = summary ? path.row - 1 : path.row;
+        NSTimeInterval value = summary ? _averages[index] : _categories[index];
         stack.axis = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory) ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
-        UILabel *title = UsageLabel(titles[path.row], UIFontTextStyleBody, UIColor.labelColor);
+        UILabel *title = UsageLabel(titles[index], UIFontTextStyleBody, UIColor.labelColor);
         UILabel *amount = UsageLabel(value >= 1 ? [_formatter stringFromTimeInterval:value] : (value > 0 ? @"不足 1 秒" : @"0 秒"), UIFontTextStyleBody, UIColor.secondaryLabelColor);
         if (stack.axis == UILayoutConstraintAxisHorizontal) amount.textAlignment = NSTextAlignmentRight;
         [stack addArrangedSubview:title]; [stack addArrangedSubview:amount];
