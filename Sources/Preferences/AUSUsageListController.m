@@ -42,7 +42,8 @@ static BOOL AUSHasEnergySample(NSDictionary *record, BOOL bg) {
            [coverage isKindOfClass:NSNumber.class] && isfinite(coverage.doubleValue) && coverage.doubleValue > 0;
 }
 
-static NSString *AUSEnergyText(NSDictionary *record) {
+#import "AUSBatteryCapacity.h"
+static NSString *AUSEnergyText(NSDictionary *record, BOOL percentage) {
     NSMutableArray *lines = [NSMutableArray array];
     for (NSNumber *mode in @[@NO, @YES]) {
         BOOL bg = mode.boolValue;
@@ -50,7 +51,14 @@ static NSString *AUSEnergyText(NSDictionary *record) {
         if (!AUSHasEnergySample(record, bg)) { [lines addObject:[title stringByAppendingString:@"：暂无采样"]]; continue; }
         double mAh = [record[bg ? @"bgEnergyJ" : @"energyJ"] doubleValue] / (3.6 * 3.85);
         double span = [record[bg ? @"bgEnergySeconds" : @"energySeconds"] doubleValue];
-        [lines addObject:[NSString stringWithFormat:@"%@ %.3f mAh（有效覆盖 %@）", title, mAh, AUSMinuteSecond(span)]];
+        NSString *amount;
+        if (percentage) {
+            double full = AUSFullCapacity();
+            amount = full > 0 ? [NSString stringWithFormat:@"%.3f%%", 100 * mAh / full] : @"满充容量不可用";
+        } else {
+            amount = [NSString stringWithFormat:@"%.3f mAh", mAh];
+        }
+        [lines addObject:[NSString stringWithFormat:@"%@ %@（有效覆盖 %@）", title, amount, AUSMinuteSecond(span)]];
     }
     return [lines componentsJoinedByString:@"\n"];
 }
@@ -186,7 +194,7 @@ static NSString *AUSEnergyText(NSDictionary *record) {
         content.secondaryTextProperties.numberOfLines = 0;
         content.secondaryText = [NSString stringWithFormat:@"前台 %@ · 后台 %@\n打开 %.0f 次 · 使用 %.0f 次 · 回收 %.0f 次", AUSMinuteSecond([sum[@"foreground"] doubleValue]), AUSMinuteSecond([sum[@"background"] doubleValue]), [sum[@"opens"] doubleValue], [sum[@"uses"] doubleValue], [sum[@"kills"] doubleValue]];
         if (sum[@"playback"]) content.secondaryText = [content.secondaryText stringByAppendingFormat:@"\n播放时长 %@", AUSMinuteSecond([sum[@"playback"] doubleValue])];
-        content.secondaryText = [content.secondaryText stringByAppendingFormat:@"\n%@", AUSEnergyText(sum)];
+        content.secondaryText = [content.secondaryText stringByAppendingFormat:@"\n%@", AUSEnergyText(sum, NO)];
     } else {
         content.text = @"此周期暂无应用历史记录";
     }
@@ -480,7 +488,7 @@ static UIColor *RankColor(NSUInteger rank) {
         [text addArrangedSubview:UsageLabel([NSString stringWithFormat:@"今日后台时长 %@", AUSMinuteSecond(bg)], UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
         NSInteger kills = [entry[@"killDay"] isEqual:_displayDay] ? [entry[@"killToday"] integerValue] : 0;
         [text addArrangedSubview:UsageLabel([NSString stringWithFormat:@"今日系统回收后台 %ld 次（内存）", (long)kills], UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
-        [text addArrangedSubview:UsageLabel(AUSEnergyText(_todayHistory[bid]), UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
+        [text addArrangedSubview:UsageLabel(AUSEnergyText(_todayHistory[bid], YES), UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
         double play = [_plays[bid] doubleValue];
         if (play > 0) {
             UIImageView *note = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"music.note"]];
