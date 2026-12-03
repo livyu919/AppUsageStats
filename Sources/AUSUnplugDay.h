@@ -18,9 +18,11 @@ static inline double AUSUnplugSeconds(NSDictionary *record, NSDate *boundary) {
     return current ? [record[@"seconds"] doubleValue] : 0;
 }
 
+// Starting a new session is explicit: the disconnect handler passes nil.
+// A restored CFPreferences date can retain fractions lost in the stats plist.
 static inline NSDictionary *AUSAccumulateUnplug(NSDictionary *prior, NSDate *identifier, NSDate *from, NSDate *to) {
     NSDate *boundary = AUSUnplugBoundary(to);
     double increment = MAX(0, [to timeIntervalSinceDate:[from laterDate:boundary]]);
-    double saved = [identifier isEqual:prior[@"start"]] ? AUSUnplugSeconds(prior, boundary) : 0;
+    double saved = AUSUnplugSeconds(prior, boundary);
     return @{@"start":identifier, @"periodStart":boundary, @"seconds":@(saved + increment)};
 }

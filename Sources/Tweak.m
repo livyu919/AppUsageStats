@@ -378,7 +378,7 @@ static void sample(void) {
         NSDate *identifier = sessionStart;
         dispatch_async(writer, ^{
             if (!loadSessionStore()) return;
-            updateSession(identifier, now, now);
+            store[@"__unplugSession"] = AUSAccumulateUnplug(nil, identifier, now, now);
             if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save unplug session");
         });
     }
