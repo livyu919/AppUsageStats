@@ -1,31 +1,43 @@
 #pragma once
-// Main queue. A baseline never crosses an app, day, power or sampling gap.
-static void sampleBatteryDrop(NSString *app, NSDate *now, double tick, float level) {
-    static NSString *owner;
+// Main queue. Keep one low-water mark for each uninterrupted app/mode interval.
+static NSMutableDictionary *dropBases;
+static void sampleBatteryDrops(NSString *frontID, NSDictionary *pids, NSDate *now, double tick, float level) {
     static NSDate *last;
     static double lastTick;
-    static NSInteger lowest;
-    static BOOL recorded;
-    if (!app || !(level > 0.20f && level <= 1.0f)) { owner = nil; return; }
-    NSInteger percent = lroundf(level * 100);
+    if (!(level > .20f && level <= 1.f)) { dropBases = nil; last = nil; return; }
     double span = tick - lastTick;
-    BOOL continuous = [owner isEqual:app] && span >= 0 && span <= 5 &&
-        fabs([now timeIntervalSinceDate:last] - span) < 1 &&
-        [NSCalendar.currentCalendar isDate:now inSameDayAsDate:last];
-    owner = app; last = now; lastTick = tick;
-    if (!continuous) { lowest = percent; recorded = NO; return; }
-    if (span <= 0) return;
-    NSInteger drop = MAX(0, lowest - percent);
-    if (recorded && !drop) return;
-    lowest = MIN(lowest, percent);
-    recorded = YES;
+    if (!last || span < 0 || span > 5 || fabs([now timeIntervalSinceDate:last] - span) >= 1 || ![NSCalendar.currentCalendar isDate:now inSameDayAsDate:last]) dropBases = nil;
+    last = now; lastTick = tick;
+    if (!dropBases) dropBases = [NSMutableDictionary new];
+    NSMutableDictionary *apps = [pids mutableCopy];
+    if (frontID && !apps[frontID]) apps[frontID] = @0;
+    for (NSString *bid in dropBases.allKeys) if (!apps[bid]) [dropBases removeObjectForKey:bid];
+    NSInteger percent = lroundf(level * 100);
+    NSMutableDictionary *updates = [NSMutableDictionary new];
+    for (NSString *bid in apps) {
+        BOOL bg = ![bid isEqual:frontID];
+        NSDictionary *base = dropBases[bid];
+        if (!base || [base[@"bg"] boolValue] != bg || ![base[@"pid"] isEqual:apps[bid]]) {
+            dropBases[bid] = @{@"pid":apps[bid], @"bg":@(bg), @"low":@(percent), @"recorded":@NO};
+            continue;
+        }
+        NSInteger low = [base[@"low"] integerValue];
+        NSInteger drop = MAX(0, low - percent);
+        if (span <= 0 || ([base[@"recorded"] boolValue] && !drop)) continue;
+        updates[bid] = @[@(bg), @(drop)];
+        dropBases[bid] = @{@"pid":apps[bid], @"bg":@(bg), @"low":@(MIN(low,percent)), @"recorded":@YES};
+    }
+    if (!updates.count) return;
     dispatch_async(writer, ^{
         if (!loadSessionStore()) return;
         NSArray *keys = AUSPeriodKeys(now);
         prepareHistory(store, keys);
         NSMutableDictionary *history = [store[AUSHistoryKey] mutableCopy];
-        addMetric(history, keys[0], app, @"batteryDropSamples", 1);
-        addMetric(history, keys[0], app, @"batteryDropPoints", drop);
+        for (NSString *bid in updates) {
+            BOOL bg = [updates[bid][0] boolValue];
+            addMetric(history, keys[0], bid, bg ? @"bgDropSamples" : @"batteryDropSamples", 1);
+            addMetric(history, keys[0], bid, bg ? @"bgDropPoints" : @"batteryDropPoints", [updates[bid][1] doubleValue]);
+        }
         store[AUSHistoryKey] = history;
         if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save observed battery drop");
     });

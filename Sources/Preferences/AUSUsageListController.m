@@ -36,9 +36,12 @@ static NSDictionary *AUSHistoryDays(NSDictionary *root, NSString *month) {
 }
 
 static NSString *AUSBatteryDropText(NSDictionary *record) {
-    if (![record isKindOfClass:NSDictionary.class] || [record[@"batteryDropSamples"] integerValue] <= 0)
-        return @"前台使用期间整机掉电：暂无采样";
-    return [NSString stringWithFormat:@"前台使用期间整机掉电：%ld 个百分点", (long)[record[@"batteryDropPoints"] integerValue]];
+    if (![record isKindOfClass:NSDictionary.class]) record = nil;
+    NSString *(^amount)(NSString *, NSString *) = ^NSString *(NSString *samples, NSString *points) {
+        if ([record[samples] integerValue] <= 0) return @"暂无采样";
+        return [NSString stringWithFormat:@"%ld 个百分点", (long)[record[points] integerValue]];
+    };
+    return [NSString stringWithFormat:@"前台使用期间整机掉电：%@\n后台驻留期间整机掉电：%@", amount(@"batteryDropSamples", @"batteryDropPoints"), amount(@"bgDropSamples", @"bgDropPoints")];
 }
 
 @interface AUSAppHistoryController : UITableViewController
@@ -118,7 +121,7 @@ static NSString *AUSBatteryDropText(NSDictionary *record) {
         self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:title menu:[UIMenu menuWithTitle:_month children:choices]];
     }
     NSMutableDictionary *totals = [NSMutableDictionary dictionary];
-    NSArray *fields = @[@"foreground", @"background", @"playback", @"opens", @"uses", @"kills", @"batteryDropSamples", @"batteryDropPoints"];
+    NSArray *fields = @[@"foreground", @"background", @"playback", @"opens", @"uses", @"kills", @"batteryDropSamples", @"batteryDropPoints", @"bgDropSamples", @"bgDropPoints"];
     for (NSInteger day = first; day <= last; day++) {
         NSDictionary *entries = _days[[self periodTitleFrom:day weekly:NO]];
         if (![entries isKindOfClass:NSDictionary.class]) continue;

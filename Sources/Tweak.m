@@ -354,11 +354,11 @@ static void residenceAt(NSDate *now, double tick, NSString *frontID, int (^looku
 static void sampleApplications(NSDate *now, double tick, float batteryLevel) {
     NSString *frontID = enabled ? front() : nil;
     sampleAt(now,tick,frontID);
-    sampleBatteryDrop(frontID, now, tick, batteryLevel);
     static mach_timebase_info_data_t scale;
     if (!scale.denom) mach_timebase_info(&scale);
     double continuous = (double)mach_continuous_time() * scale.numer / scale.denom / 1e9;
     residenceAt(now, continuous, frontID, ^int(NSString *bid) { return applicationPID(bid); });
+    sampleBatteryDrops(frontID, residentPIDs, now, continuous, enabled ? batteryLevel : -1.f);
 }
 static void sample(void) {
     sampleDisplay();
@@ -460,7 +460,7 @@ static void aus_init(void) {
             CFPreferencesSetAppValue(CFSTR("PendingReset"), NULL, domain);
             if (!CFPreferencesAppSynchronize(domain)) return;
             sampleAt(NSDate.date, NSProcessInfo.processInfo.systemUptime, nil);
-            sampleBatteryDrop(nil, NSDate.date, 0, -1);
+            dropBases = nil;
             [backgroundStarts removeAllObjects];
             sample();
             dispatch_async(writer, ^{ BOOL ok = clearRecent(); notify_post(ok ? "com.test.appusagestats/resetOK" : "com.test.appusagestats/resetFailed"); });
