@@ -51,12 +51,11 @@ static NSString *AUSEnergyText(NSDictionary *record, BOOL percentage) {
         if (!AUSHasEnergySample(record, bg)) { [lines addObject:[title stringByAppendingString:@"：暂无采样"]]; continue; }
         double mAh = [record[bg ? @"bgEnergyJ" : @"energyJ"] doubleValue] / (3.6 * 3.85);
         double span = [record[bg ? @"bgEnergySeconds" : @"energySeconds"] doubleValue];
-        NSString *amount;
+        NSString *amount = [NSString stringWithFormat:@"%.3f mAh", mAh];
         if (percentage) {
             double full = AUSFullCapacity();
-            amount = full > 0 ? [NSString stringWithFormat:@"%.3f%%", 100 * mAh / full] : @"满充容量不可用";
-        } else {
-            amount = [NSString stringWithFormat:@"%.3f mAh", mAh];
+            NSString *percentText = full > 0 ? [NSString stringWithFormat:@"%.3f%%", 100 * mAh / full] : @"满充容量不可用";
+            amount = [NSString stringWithFormat:@"%@ · %@", percentText, amount];
         }
         [lines addObject:[NSString stringWithFormat:@"%@ %@（有效覆盖 %@）", title, amount, AUSMinuteSecond(span)]];
     }
