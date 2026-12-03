@@ -35,31 +35,10 @@ static NSDictionary *AUSHistoryDays(NSDictionary *root, NSString *month) {
     return [days isKindOfClass:NSDictionary.class] ? days : nil;
 }
 
-static BOOL AUSHasEnergySample(NSDictionary *record, BOOL bg) {
-    if (![record isKindOfClass:NSDictionary.class]) return NO;
-    NSNumber *energy = record[bg ? @"bgEnergyJ" : @"energyJ"], *coverage = record[bg ? @"bgEnergySeconds" : @"energySeconds"];
-    return [energy isKindOfClass:NSNumber.class] && isfinite(energy.doubleValue) && energy.doubleValue >= 0 &&
-           [coverage isKindOfClass:NSNumber.class] && isfinite(coverage.doubleValue) && coverage.doubleValue > 0;
-}
-
-#import "AUSBatteryCapacity.h"
-static NSString *AUSEnergyText(NSDictionary *record, BOOL percentage) {
-    NSMutableArray *lines = [NSMutableArray array];
-    for (NSNumber *mode in @[@NO, @YES]) {
-        BOOL bg = mode.boolValue;
-        NSString *title = bg ? @"后台估算耗电量" : @"前台估算耗电量";
-        if (!AUSHasEnergySample(record, bg)) { [lines addObject:[title stringByAppendingString:@"：暂无采样"]]; continue; }
-        double mAh = [record[bg ? @"bgEnergyJ" : @"energyJ"] doubleValue] / (3.6 * 3.85);
-        double span = [record[bg ? @"bgEnergySeconds" : @"energySeconds"] doubleValue];
-        NSString *amount = [NSString stringWithFormat:@"%.3f mAh", mAh];
-        if (percentage) {
-            double full = AUSFullCapacity();
-            NSString *percentText = full > 0 ? [NSString stringWithFormat:@"%.3f%%", 100 * mAh / full] : @"满充容量不可用";
-            amount = [NSString stringWithFormat:@"%@ · %@", percentText, amount];
-        }
-        [lines addObject:[NSString stringWithFormat:@"%@ %@（有效覆盖 %@）", title, amount, AUSMinuteSecond(span)]];
-    }
-    return [lines componentsJoinedByString:@"\n"];
+static NSString *AUSBatteryDropText(NSDictionary *record) {
+    if (![record isKindOfClass:NSDictionary.class] || [record[@"batteryDropSamples"] integerValue] <= 0)
+        return @"前台使用期间整机掉电：暂无采样";
+    return [NSString stringWithFormat:@"前台使用期间整机掉电：%ld 个百分点", (long)[record[@"batteryDropPoints"] integerValue]];
 }
 
 @interface AUSAppHistoryController : UITableViewController
@@ -139,7 +118,7 @@ static NSString *AUSEnergyText(NSDictionary *record, BOOL percentage) {
         self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:title menu:[UIMenu menuWithTitle:_month children:choices]];
     }
     NSMutableDictionary *totals = [NSMutableDictionary dictionary];
-    NSArray *fields = @[@"foreground", @"background", @"playback", @"opens", @"uses", @"kills"];
+    NSArray *fields = @[@"foreground", @"background", @"playback", @"opens", @"uses", @"kills", @"batteryDropSamples", @"batteryDropPoints"];
     for (NSInteger day = first; day <= last; day++) {
         NSDictionary *entries = _days[[self periodTitleFrom:day weekly:NO]];
         if (![entries isKindOfClass:NSDictionary.class]) continue;
@@ -152,13 +131,6 @@ static NSString *AUSEnergyText(NSDictionary *record, BOOL percentage) {
                 NSNumber *value = record[field];
                 if (![value isKindOfClass:NSNumber.class] || !isfinite(value.doubleValue) || value.doubleValue < 0) continue;
                 sum[field] = @([sum[field] doubleValue] + value.doubleValue);
-            }
-            for (NSNumber *mode in @[@NO, @YES]) {
-                BOOL bg = mode.boolValue;
-                if (!AUSHasEnergySample(record, bg)) continue;
-                for (NSString *field in (bg ? @[@"bgEnergyJ", @"bgEnergySeconds"] : @[@"energyJ", @"energySeconds"])) {
-                    sum[field] = @([sum[field] doubleValue] + [record[field] doubleValue]);
-                }
             }
             if (sum.count) totals[bid] = sum;
         }
@@ -193,7 +165,7 @@ static NSString *AUSEnergyText(NSDictionary *record, BOOL percentage) {
         content.secondaryTextProperties.numberOfLines = 0;
         content.secondaryText = [NSString stringWithFormat:@"前台 %@ · 后台 %@\n打开 %.0f 次 · 使用 %.0f 次 · 回收 %.0f 次", AUSMinuteSecond([sum[@"foreground"] doubleValue]), AUSMinuteSecond([sum[@"background"] doubleValue]), [sum[@"opens"] doubleValue], [sum[@"uses"] doubleValue], [sum[@"kills"] doubleValue]];
         if (sum[@"playback"]) content.secondaryText = [content.secondaryText stringByAppendingFormat:@"\n播放时长 %@", AUSMinuteSecond([sum[@"playback"] doubleValue])];
-        content.secondaryText = [content.secondaryText stringByAppendingFormat:@"\n%@", AUSEnergyText(sum, NO)];
+        content.secondaryText = [content.secondaryText stringByAppendingFormat:@"\n%@", AUSBatteryDropText(sum)];
     } else {
         content.text = @"此周期暂无应用历史记录";
     }
@@ -497,7 +469,7 @@ static UIColor *RankColor(NSUInteger rank) {
         [text addArrangedSubview:UsageLabel([NSString stringWithFormat:@"今日后台时长 %@", AUSMinuteSecond(bg)], UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
         NSInteger kills = [entry[@"killDay"] isEqual:_displayDay] ? [entry[@"killToday"] integerValue] : 0;
         [text addArrangedSubview:UsageLabel([NSString stringWithFormat:@"今日系统回收后台 %ld 次（内存）", (long)kills], UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
-        [text addArrangedSubview:UsageLabel(AUSEnergyText(_todayHistory[bid], YES), UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
+        [text addArrangedSubview:UsageLabel(AUSBatteryDropText(_todayHistory[bid]), UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
         double play = [_plays[bid] doubleValue];
         if (play > 0) {
             UIImageView *note = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"music.note"]];

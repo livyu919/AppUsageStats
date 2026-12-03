@@ -324,14 +324,13 @@ static void restoreResidence(NSDate *now, double tick) {
 #import <sys/resource.h>
 #import <dlfcn.h>
 #import "AUSEnergy.h"
-static void residenceAt(NSDate *now, double tick, NSString *frontID, BOOL estimateEnergy, int (^lookup)(NSString *)) {
+static void residenceAt(NSDate *now, double tick, NSString *frontID, int (^lookup)(NSString *)) {
     if (!residentPIDs) {
         residentPIDs = [NSMutableDictionary new];
         backgroundStarts = [NSMutableDictionary new];
         restoreResidence(now, tick);
     }
     BOOL clockChanged = residenceLast && fabs([now timeIntervalSinceDate:residenceLast] - (tick - residenceTick)) > 2;
-    NSMutableDictionary *energyBatch = [NSMutableDictionary dictionary];
     for (NSString *bid in residentPIDs.allKeys) {
         BOOL same = enabled && lookup(bid) == residentPIDs[bid].intValue;
         BOOL foreground = [bid isEqual:frontID];
@@ -339,8 +338,6 @@ static void residenceAt(NSDate *now, double tick, NSString *frontID, BOOL estima
         NSDate *since = backgroundStarts[bid];
         NSDate *end = same && !clockChanged ? now : residenceLast;
         BOOL active = same && !foreground;
-        if (!same || clockChanged) [bgEnergyBases removeObjectForKey:bid];
-        if (estimateEnergy && same) sampleBGEnergy(bid, residentPIDs[bid].intValue, active, now, tick, energyBatch);
         if ((since && (closingPowerInterval || !active || clockChanged || [now timeIntervalSinceDate:since] >= 60)) || (!since && active)) {
             NSDictionary *anchor = active ? backgroundAnchor(residentPIDs[bid].intValue, now, tick) : nil;
             recordWithAnchor(bid, since ?: now, since ? end : now, AUSBackground, NO, anchor);
@@ -352,24 +349,16 @@ static void residenceAt(NSDate *now, double tick, NSString *frontID, BOOL estima
         int pid = lookup(frontID);
         if (pid > 0) residentPIDs[frontID] = @(pid);
     }
-    saveBGEnergy(energyBatch, now);
     residenceLast = now; residenceTick = tick;
 }
-static void sampleApplications(NSDate *now, double tick, BOOL estimateEnergy) {
+static void sampleApplications(NSDate *now, double tick, float batteryLevel) {
     NSString *frontID = enabled ? front() : nil;
-    if (!estimateEnergy) {
-        // Only commit through the last eligible reading. Never bridge a charging interval.
-        sampleEnergy(nil, now, tick, YES);
-        [bgEnergyBases removeAllObjects];
-    } else if (current && ![current isEqual:frontID]) {
-        sampleEnergy(current, now, tick, YES);
-    }
     sampleAt(now,tick,frontID);
-    if (estimateEnergy) sampleEnergy(frontID, now, tick, NO);
+    sampleBatteryDrop(frontID, now, tick, batteryLevel);
     static mach_timebase_info_data_t scale;
     if (!scale.denom) mach_timebase_info(&scale);
     double continuous = (double)mach_continuous_time() * scale.numer / scale.denom / 1e9;
-    residenceAt(now, continuous, frontID, estimateEnergy, ^int(NSString *bid) { return applicationPID(bid); });
+    residenceAt(now, continuous, frontID, ^int(NSString *bid) { return applicationPID(bid); });
 }
 static void sample(void) {
     sampleDisplay();
@@ -402,8 +391,7 @@ static void sample(void) {
         countingSince = now;
         countingTime = YES;
     }
-    BOOL estimateEnergy = enabled && state == UIDeviceBatteryStateUnplugged && level > 0.20f && level <= 1.0f;
-    sampleApplications(now, tick, estimateEnergy);
+    sampleApplications(now, tick, state == UIDeviceBatteryStateUnplugged ? level : -1.0f);
     playbackAt(now,tick,enabled ? musicPlayer() : nil);
     if (!sessionEligible) sessionIntervalStart = nil;
     if (next == AUSPlugged || next == AUSRejected) sessionStart = nil;
@@ -472,6 +460,7 @@ static void aus_init(void) {
             CFPreferencesSetAppValue(CFSTR("PendingReset"), NULL, domain);
             if (!CFPreferencesAppSynchronize(domain)) return;
             sampleAt(NSDate.date, NSProcessInfo.processInfo.systemUptime, nil);
+            sampleBatteryDrop(nil, NSDate.date, 0, -1);
             [backgroundStarts removeAllObjects];
             sample();
             dispatch_async(writer, ^{ BOOL ok = clearRecent(); notify_post(ok ? "com.test.appusagestats/resetOK" : "com.test.appusagestats/resetFailed"); });
