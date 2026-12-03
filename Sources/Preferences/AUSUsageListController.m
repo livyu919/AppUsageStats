@@ -199,7 +199,7 @@ static NSString *AUSEnergyText(NSDictionary *record) {
     NSArray<NSString *> *_ids;
     NSMutableDictionary *_names;
     NSString *_message;
-    NSTimeInterval _total, _averages[5], _unplugged[3], _categories[4];
+    NSTimeInterval _total, _averages[5], _unplugged, _categories[4];
     NSDateComponentsFormatter *_formatter;
     UIBarButtonItem *_clear;
     int _ok, _fail;
@@ -296,8 +296,8 @@ static NSString *AUSEnergyText(NSDictionary *record) {
     NSDictionary *today = AUSHistoryDays(_records, keys[2])[_displayDay];
     _todayHistory = [today isKindOfClass:NSDictionary.class] ? today : nil;
     NSDateComponents *day = [AUSCalendar() components:NSCalendarUnitWeekday | NSCalendarUnitDay fromDate:now];
-    memset(_unplugged, 0, sizeof(_unplugged));
-    NSArray *unpluggedFields = @[@"unpluggedToday", @"unpluggedWeek", @"unpluggedMonth"];
+    NSDictionary *session = _records[@"__unplugSession"];
+    _unplugged = [session isKindOfClass:NSDictionary.class] ? [session[@"seconds"] doubleValue] : 0;
     memset(_averages, 0, sizeof(_averages));
     memset(_categories, 0, sizeof(_categories));
     NSMutableDictionary *times = [NSMutableDictionary dictionary];
@@ -308,8 +308,6 @@ static NSString *AUSEnergyText(NSDictionary *record) {
         NSDictionary *entry = _records[bid];
         if (![entry isKindOfClass:NSDictionary.class]) continue;
         for (NSUInteger i = 0; i < 3; i++) {
-            NSNumber *unplugged = entry[unpluggedFields[i]];
-            if ([entry[keyFields[i]] isEqual:keys[i]] && [unplugged isKindOfClass:NSNumber.class] && isfinite(unplugged.doubleValue) && unplugged.doubleValue > 0) _unplugged[i] += unplugged.doubleValue;
             NSNumber *n = entry[fields[i]];
             if ([entry[keyFields[i]] isEqual:keys[i]] && [n isKindOfClass:NSNumber.class] && isfinite(n.doubleValue) && n.doubleValue > 0) _averages[i] += n.doubleValue;
         }
@@ -422,7 +420,7 @@ static UIColor *RankColor(NSUInteger rank) {
         [stack addArrangedSubview:UsageLabel(_message, UIFontTextStyleBody, UIColor.secondaryLabelColor)];
     } else if (path.section == 1 && path.row == 0) {
         [stack addArrangedSubview:UsageLabel(@"充电使用记录", UIFontTextStyleBody, UIColor.labelColor)];
-        NSString *detail = [NSString stringWithFormat:@"拔线后前台使用\n今日 %@ · 本周 %@ · 本月 %@", AUSMinuteSecond(_unplugged[0]), AUSMinuteSecond(_unplugged[1]), AUSMinuteSecond(_unplugged[2])];
+        NSString *detail = [NSString stringWithFormat:@"最近一次拔线后前台使用 %@", AUSMinuteSecond(_unplugged)];
         [stack addArrangedSubview:UsageLabel(detail, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
     } else if (path.section < 3) {
         BOOL summary = path.section == 1;

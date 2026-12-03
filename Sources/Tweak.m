@@ -46,6 +46,26 @@ static NSTimeInterval lastTick;
 // Writer queue only. Retain dirty data on a transient write failure.
 static NSMutableDictionary *store;
 
+static NSDate *sessionStart, *sessionIntervalStart;
+
+static BOOL loadSessionStore(void) {
+    if (store) return YES;
+    NSError *error = nil;
+    NSData *data = [NSData dataWithContentsOfURL:[NSURL fileURLWithPath:AUSStatsPath] options:0 error:&error];
+    if (data) {
+        id root = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListMutableContainers format:NULL error:&error];
+        if ([root isKindOfClass:NSDictionary.class]) store = [root mutableCopy];
+    } else if ([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError) store = [NSMutableDictionary new];
+    if (!store) os_log_error(logger,"Cannot read statistics; preserving file");
+    return store != nil;
+}
+
+static void updateSession(NSDate *identifier, double increment) {
+    NSDictionary *old = store[@"__unplugSession"];
+    double seconds = [old[@"start"] isEqual:identifier] ? [old[@"seconds"] doubleValue] : 0;
+    store[@"__unplugSession"] = @{@"start":identifier, @"seconds":@(seconds + increment)};
+}
+
 typedef NS_ENUM(NSInteger, AUSUsageKind) { AUSForeground, AUSPlayback, AUSBackground, AUSMemoryExit };
 static void recordDetail(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind kind, BOOL opened, NSDictionary *anchor, NSDate *useDate) {
     // Snapshot the eligible interval on the main queue before handing it to the writer.
@@ -56,16 +76,12 @@ static void recordDetail(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind k
         if ([from isEqual:to]) useDate = nil;
         else if (useDate && [useDate compare:from] == NSOrderedAscending) useDate = from;
     }
-    NSDate *unpluggedStart = kind == AUSForeground && countingTime ? (countingSince ?: from) : nil;
+    NSDate *identifier = sessionStart;
+    NSDate *boundary = sessionIntervalStart;
     dispatch_async(writer, ^{
-        if (!store) {
-            NSError *error = nil;
-            NSData *data = [NSData dataWithContentsOfURL:[NSURL fileURLWithPath:AUSStatsPath] options:0 error:&error];
-            if (data) {
-                id root = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListMutableContainers format:NULL error:&error];
-                if ([root isKindOfClass:NSDictionary.class]) store = [root mutableCopy];
-            } else if ([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError) store = [NSMutableDictionary new];
-            if (!store) { os_log_error(logger,"Cannot read statistics; preserving file"); return; }
+        if (!loadSessionStore()) return;
+        if (kind == AUSForeground && identifier && boundary) {
+            updateSession(identifier, MAX(0.0, [to timeIntervalSinceDate:[boundary laterDate:from]]));
         }
         [store removeObjectForKey:@"__dailyLeaders"];
         prepareHistory(store, AUSPeriodKeys(to));
@@ -111,10 +127,6 @@ static void recordDetail(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind k
                 NSString *period = (@[@"dayKey",@"weekKey",@"monthKey"])[i];
                 NSString *amount = (@[@"today",@"week",@"month"])[i];
                 BOOL same = [app[period] isEqual:keys[i]];
-                NSString *unplugged = (@[@"unpluggedToday", @"unpluggedWeek", @"unpluggedMonth"])[i];
-                double priorUnplugged = same ? [app[unplugged] doubleValue] : 0;
-                double unpluggedSeconds = unpluggedStart ? MAX(0.0, [end timeIntervalSinceDate:[cursor laterDate:unpluggedStart]]) : 0;
-                app[unplugged] = @(priorUnplugged + unpluggedSeconds);
                 if (!app[period]) { // Preserve counters from the original schema when current.
                     NSNumber *stamp = app[(@[@"lastResetDay",@"lastResetWeek",@"lastResetMonth"])[i]];
                     if ([stamp isKindOfClass:NSNumber.class]) same = [AUSPeriodKeys([NSDate dateWithTimeIntervalSince1970:stamp.doubleValue])[i] isEqual:keys[i]];
@@ -323,19 +335,34 @@ static void sample(void) {
     double tick = NSProcessInfo.processInfo.systemUptime;
     UIDevice *device = UIDevice.currentDevice;
     UIDeviceBatteryState state = device.batteryState;
-    AUSPowerPhase next = AUSNextPowerPhase(powerPhase, state, device.batteryLevel);
+    float level = device.batteryLevel;
+    AUSPowerPhase next = AUSNextPowerPhase(powerPhase, state, level);
+    if (powerPhase == AUSPlugged && next == AUSCounting) {
+        sessionStart = now;
+        NSDate *identifier = sessionStart;
+        dispatch_async(writer, ^{
+            if (!loadSessionStore()) return;
+            updateSession(identifier, 0);
+            if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save unplug session");
+        });
+    }
+    BOOL sessionEligible = sessionStart && state == UIDeviceBatteryStateUnplugged && next == AUSCounting && level >= .30f && level <= 1;
+    if (sessionEligible && !sessionIntervalStart) sessionIntervalStart = [[sessionStart dateByAddingTimeInterval:10] laterDate:now];
     BOOL eligible = next == AUSCounting && state == UIDeviceBatteryStateUnplugged;
-    closingPowerInterval = countingTime && !eligible;
+    closingPowerInterval = (countingTime && !eligible) || (sessionIntervalStart && !sessionEligible);
     if (eligible && !countingTime) {
         countingSince = now;
         countingTime = YES;
     }
     sampleApplications(now, tick);
     playbackAt(now,tick,enabled ? musicPlayer() : nil);
+    if (!sessionEligible) sessionIntervalStart = nil;
+    if (next == AUSPlugged || next == AUSRejected) sessionStart = nil;
     countingTime = eligible;
     closingPowerInterval = NO;
     if (next != powerPhase) {
         powerPhase = next;
+        CFPreferencesSetAppValue(CFSTR("UnplugSessionStart"), (__bridge CFDateRef)sessionStart, CFSTR("com.test.appusagestats"));
         CFPreferencesSetAppValue(CFSTR("TimingPowerPhase"), (__bridge CFNumberRef)@(next), CFSTR("com.test.appusagestats"));
         CFPreferencesAppSynchronize(CFSTR("com.test.appusagestats"));
     }
@@ -347,6 +374,7 @@ static BOOL clearRecent(void) {
     NSMutableDictionary *next = [original mutableCopy];
     for (NSString *key in original) {
         if (![original[key] isKindOfClass:NSDictionary.class]) return NO;
+        if ([key isEqual:@"__unplugSession"]) { [next removeObjectForKey:key]; continue; }
         if ([key isEqual:AUSHistoryKey]) {
             NSMutableDictionary *history = [original[key] mutableCopy];
             NSMutableDictionary *days = [history[@"days"] mutableCopy];
@@ -404,6 +432,8 @@ static void aus_init(void) {
         Boolean valid = false;
         CFIndex saved = CFPreferencesGetAppIntegerValue(CFSTR("TimingPowerPhase"), CFSTR("com.test.appusagestats"), &valid);
         powerPhase = valid && saved >= AUSWaiting && saved <= AUSCounting ? (AUSPowerPhase)saved : AUSWaiting;
+        id restored = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("UnplugSessionStart"), CFSTR("com.test.appusagestats")));
+        if (powerPhase == AUSCounting && [restored isKindOfClass:NSDate.class]) sessionStart = restored;
         for (NSString *name in @[UIDeviceBatteryStateDidChangeNotification, UIDeviceBatteryLevelDidChangeNotification]) {
             [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note){ sample(); }];
         }
