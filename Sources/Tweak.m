@@ -341,7 +341,13 @@ static void sample(void) {
     UIDeviceBatteryState state = device.batteryState;
     float level = device.batteryLevel;
     AUSPowerPhase next = AUSNextPowerPhase(powerPhase, state, level);
-    if (powerPhase == AUSPlugged && next == AUSCounting) {
+    // Only an attachment observed by this SpringBoard can arm a new session.
+    // The persisted phase still serves the other timers and session recovery.
+    static AUSPowerPhase observedPhase = AUSWaiting;
+    AUSPowerPhase nextObserved = AUSNextPowerPhase(observedPhase, state, level);
+    BOOL observedUnplug = observedPhase == AUSPlugged && nextObserved == AUSCounting;
+    observedPhase = nextObserved;
+    if (observedUnplug) {
         sessionStart = now;
         NSDate *identifier = sessionStart;
         dispatch_async(writer, ^{
