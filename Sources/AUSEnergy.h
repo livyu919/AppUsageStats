@@ -44,28 +44,37 @@ static void saveBGEnergy(NSDictionary *batch, NSDate *now) {
 static void sampleEnergy(NSString *bid, NSDate *now, double tick, BOOL finish) {
     static NSString *owner;
     static int prevPID;
-    static uint64_t base;
-    static NSDate *began, *last;
-    static double prevTick;
+    static uint64_t base, lastReading, previousBirth;
+    static NSDate *last;
+    static double startTick, prevTick;
     int pid = bid ? applicationPID(bid) : 0;
-    uint64_t reading = 0;
-    if (!readEnergy(pid, &reading, NULL)) { owner = nil; return; }
-    BOOL same = [owner isEqual:bid] && pid == prevPID && reading >= base && tick >= prevTick && tick-prevTick <= 5 && fabs([now timeIntervalSinceDate:last]-(tick-prevTick)) < 1 && [NSCalendar.currentCalendar isDate:now inSameDayAsDate:began];
-    if (!same) { began = now; base = reading; }
-    double span = [now timeIntervalSinceDate:began];
-    if (same && span > 0 && (span >= 15 || finish)) {
-        double joules = (reading - base) / 1e9;
+    uint64_t reading = 0, birth = 0;
+    BOOL valid = readEnergy(pid, &reading, &birth) && birth;
+    double elapsed = tick - prevTick;
+    BOOL same = valid && [owner isEqual:bid] && pid == prevPID && birth == previousBirth && reading >= lastReading && elapsed >= 0 && elapsed <= 5 && fabs([now timeIntervalSinceDate:last] - elapsed) < 1 && [NSCalendar.currentCalendar isDate:now inSameDayAsDate:last];
+    double span = (same ? tick : prevTick) - startTick;
+    BOOL flush = owner && span > 0 && (!same || finish || span >= 15);
+    if (flush) {
+        NSString *app = owner;
+        NSDate *end = same ? now : last;
+        double joules = ((same ? reading : lastReading) - base) / 1e9;
         dispatch_async(writer, ^{
-            if (!store) return;
-            NSArray *keys = AUSPeriodKeys(now);
+            if (!loadSessionStore()) return;
+            NSArray *keys = AUSPeriodKeys(end);
             prepareHistory(store, keys);
             NSMutableDictionary *history = [store[AUSHistoryKey] mutableCopy];
-            addMetric(history, keys[0], bid, @"energyJ", joules);
-            addMetric(history, keys[0], bid, @"energySeconds", span);
+            addMetric(history, keys[0], app, @"energyJ", joules);
+            addMetric(history, keys[0], app, @"energySeconds", span);
             store[AUSHistoryKey] = history;
             if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save energy history");
         });
-        began = now; base = reading;
     }
-    owner = bid; prevPID = pid; last = now; prevTick = tick;
+    if (!valid || finish) { owner = nil; return; }
+    if (!same || flush) { startTick = tick; base = reading; }
+    owner = bid;
+    prevPID = pid;
+    previousBirth = birth;
+    lastReading = reading;
+    last = now;
+    prevTick = tick;
 }
