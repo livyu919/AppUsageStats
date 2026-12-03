@@ -157,7 +157,7 @@
   "package": {
     "id": "com.test.appusagestats",
     "name": "应用使用统计",
-    "version": "1.1.0",
+    "version": "1.1.2",
     "description": "统计所有应用的使用时长，支持日/周/月/累计查看",
     "icon": "https://raw.githubusercontent.com/livyu919/app-usage-icons/main/icon.png",
     "author": "Apelin User",
