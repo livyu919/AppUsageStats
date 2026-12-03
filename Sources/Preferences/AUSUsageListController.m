@@ -35,18 +35,24 @@ static NSDictionary *AUSHistoryDays(NSDictionary *root, NSString *month) {
     return [days isKindOfClass:NSDictionary.class] ? days : nil;
 }
 
-static BOOL AUSHasEnergySample(NSDictionary *record) {
+static BOOL AUSHasEnergySample(NSDictionary *record, BOOL bg) {
     if (![record isKindOfClass:NSDictionary.class]) return NO;
-    NSNumber *energy = record[@"energyJ"], *coverage = record[@"energySeconds"];
+    NSNumber *energy = record[bg ? @"bgEnergyJ" : @"energyJ"], *coverage = record[bg ? @"bgEnergySeconds" : @"energySeconds"];
     return [energy isKindOfClass:NSNumber.class] && isfinite(energy.doubleValue) && energy.doubleValue >= 0 &&
            [coverage isKindOfClass:NSNumber.class] && isfinite(coverage.doubleValue) && coverage.doubleValue > 0;
 }
 
 static NSString *AUSEnergyText(NSDictionary *record) {
-    if (!AUSHasEnergySample(record)) return @"前台估算耗电量：暂无采样";
-    const double referenceVolts = 3.85;
-    double milliampHours = [record[@"energyJ"] doubleValue] / (3.6 * referenceVolts);
-    return [NSString stringWithFormat:@"前台估算耗电量 %.3f mAh（有效覆盖 %@）", milliampHours, AUSMinuteSecond([record[@"energySeconds"] doubleValue])];
+    NSMutableArray *lines = [NSMutableArray array];
+    for (NSNumber *mode in @[@NO, @YES]) {
+        BOOL bg = mode.boolValue;
+        NSString *title = bg ? @"后台估算耗电量" : @"前台估算耗电量";
+        if (!AUSHasEnergySample(record, bg)) { [lines addObject:[title stringByAppendingString:@"：暂无采样"]]; continue; }
+        double mAh = [record[bg ? @"bgEnergyJ" : @"energyJ"] doubleValue] / (3.6 * 3.85);
+        double span = [record[bg ? @"bgEnergySeconds" : @"energySeconds"] doubleValue];
+        [lines addObject:[NSString stringWithFormat:@"%@ %.3f mAh（有效覆盖 %@）", title, mAh, AUSMinuteSecond(span)]];
+    }
+    return [lines componentsJoinedByString:@"\n"];
 }
 
 @interface AUSAppHistoryController : UITableViewController
@@ -140,8 +146,10 @@ static NSString *AUSEnergyText(NSDictionary *record) {
                 if (![value isKindOfClass:NSNumber.class] || !isfinite(value.doubleValue) || value.doubleValue < 0) continue;
                 sum[field] = @([sum[field] doubleValue] + value.doubleValue);
             }
-            if (AUSHasEnergySample(record)) {
-                for (NSString *field in @[@"energyJ", @"energySeconds"]) {
+            for (NSNumber *mode in @[@NO, @YES]) {
+                BOOL bg = mode.boolValue;
+                if (!AUSHasEnergySample(record, bg)) continue;
+                for (NSString *field in (bg ? @[@"bgEnergyJ", @"bgEnergySeconds"] : @[@"energyJ", @"energySeconds"])) {
                     sum[field] = @([sum[field] doubleValue] + [record[field] doubleValue]);
                 }
             }

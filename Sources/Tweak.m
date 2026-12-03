@@ -290,6 +290,9 @@ static void restoreResidence(NSDate *now, double tick) {
     }
     residenceLast = now; residenceTick = tick;
 }
+#import <sys/resource.h>
+#import <dlfcn.h>
+#import "AUSEnergy.h"
 static void residenceAt(NSDate *now, double tick, NSString *frontID, int (^lookup)(NSString *)) {
     if (!residentPIDs) {
         residentPIDs = [NSMutableDictionary new];
@@ -297,6 +300,7 @@ static void residenceAt(NSDate *now, double tick, NSString *frontID, int (^looku
         restoreResidence(now, tick);
     }
     BOOL clockChanged = residenceLast && fabs([now timeIntervalSinceDate:residenceLast] - (tick - residenceTick)) > 2;
+    NSMutableDictionary *energyBatch = [NSMutableDictionary dictionary];
     for (NSString *bid in residentPIDs.allKeys) {
         BOOL same = enabled && lookup(bid) == residentPIDs[bid].intValue;
         BOOL foreground = [bid isEqual:frontID];
@@ -304,6 +308,8 @@ static void residenceAt(NSDate *now, double tick, NSString *frontID, int (^looku
         NSDate *since = backgroundStarts[bid];
         NSDate *end = same && !clockChanged ? now : residenceLast;
         BOOL active = same && !foreground;
+        if (!same || clockChanged) [bgEnergyBases removeObjectForKey:bid];
+        if (same) sampleBGEnergy(bid, residentPIDs[bid].intValue, active, now, tick, energyBatch);
         if ((since && (closingPowerInterval || !active || clockChanged || [now timeIntervalSinceDate:since] >= 60)) || (!since && active)) {
             NSDictionary *anchor = active ? backgroundAnchor(residentPIDs[bid].intValue, now, tick) : nil;
             recordWithAnchor(bid, since ?: now, since ? end : now, AUSBackground, NO, anchor);
@@ -315,11 +321,9 @@ static void residenceAt(NSDate *now, double tick, NSString *frontID, int (^looku
         int pid = lookup(frontID);
         if (pid > 0) residentPIDs[frontID] = @(pid);
     }
+    saveBGEnergy(energyBatch, now);
     residenceLast = now; residenceTick = tick;
 }
-#import <sys/resource.h>
-#import <dlfcn.h>
-#import "AUSEnergy.h"
 static void sampleApplications(NSDate *now, double tick) {
     NSString *frontID = enabled ? front() : nil;
     if (current && ![current isEqual:frontID]) sampleEnergy(current, now, tick, YES);
