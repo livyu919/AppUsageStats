@@ -206,6 +206,7 @@ static NSString *AUSEnergyText(NSDictionary *record, BOOL percentage) {
 @end
 
 @implementation AUSUsageListController {
+    BOOL _recentApps;
     UITableView *_table;
     PSListController *_switchPreferences;
     PSSpecifier *_enabledSpecifier;
@@ -224,7 +225,7 @@ static NSString *AUSEnergyText(NSDictionary *record, BOOL percentage) {
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"应用使用记录";
+    self.title = _recentApps ? @"近期使用应用" : @"应用使用记录";
     _switchPreferences = [NSClassFromString(@"AUSRootListController") new];
     for (PSSpecifier *item in [_switchPreferences specifiers]) {
         if ([[item propertyForKey:@"key"] isEqual:@"Enabled"]) { _enabledSpecifier = item; break; }
@@ -243,6 +244,7 @@ static NSString *AUSEnergyText(NSDictionary *record, BOOL percentage) {
         [_table.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]]];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(reloadUsage)];
     _icons = [NSCache new]; _icons.countLimit = 128;
+    if (!_recentApps) {
     _clear = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemTrash target:self action:@selector(confirmClear)];
     _clear.accessibilityLabel = @"清除近期使用时间";
     self.navigationItem.rightBarButtonItems = @[self.navigationItem.rightBarButtonItem, _clear];
@@ -250,6 +252,7 @@ static NSString *AUSEnergyText(NSDictionary *record, BOOL percentage) {
     __weak typeof(self) weakSelf = self;
     notify_register_dispatch("com.test.appusagestats/resetOK", &_ok, dispatch_get_main_queue(), ^(int t){ [weakSelf finishClear:nil]; });
     notify_register_dispatch("com.test.appusagestats/resetFailed", &_fail, dispatch_get_main_queue(), ^(int t){ [weakSelf finishClear:@"保存失败，请刷新后重试。"]; });
+    }
     _names = [NSMutableDictionary dictionary];
     _formatter = [NSDateComponentsFormatter new];
     _formatter.allowedUnits = NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond;
@@ -371,19 +374,22 @@ static UILabel *UsageLabel(NSString *text, UIFontTextStyle style, UIColor *color
 - (void)toggleCollection:(UISwitch *)sender {
     [_switchPreferences setPreferenceValue:@(sender.on) specifier:_enabledSpecifier];
 }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return _message ? 2 : 4; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return _recentApps ? 1 : (_message ? 2 : 3); }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-    if (_message) return section == 0 ? 2 : 1;
-    if (section == 0) return 2;
-    return section == 1 ? 6 : section == 2 ? 4 : _ids.count;
+    if (_recentApps) return _message ? 1 : _ids.count;
+    if (section == 0) return 3;
+    if (_message) return 1;
+    return section == 1 ? 6 : 4;
 }
-- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section { if (_message || section == 0) return nil;
-    if (section == 2) return @"今日 · 分类使用时长";
-    return section == 1 ? @"近期使用时间" : @"使用最多的应用"; }
+- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
+    if (_recentApps) return _message ? nil : [NSString stringWithFormat:@"今日 · %lu 个应用", (unsigned long)_ids.count];
+    if (_message || section == 0) return nil;
+    return section == 1 ? @"近期使用时间" : @"今日 · 分类使用时长";
+}
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
     if (_message) return nil;
     if (section == 1) return @"日均按本周一或本月 1 日至今天的天数计算，含今天。";
-    return section == 3 && !_ids.count ? @"此周期暂无使用记录" : nil;
+    return _recentApps ? (_ids.count ? @"按今日前台使用时长排序" : @"今日暂无应用记录") : nil;
 }
 static UIColor *RankColor(NSUInteger rank) {
     return @[UIColor.systemIndigoColor, UIColor.systemTealColor, UIColor.systemOrangeColor, UIColor.systemGrayColor][MIN(rank, 3)];
@@ -408,24 +414,33 @@ static UIColor *RankColor(NSUInteger rank) {
     return bar;
 }
 - (NSIndexPath *)tableView:(UITableView *)table willSelectRowAtIndexPath:(NSIndexPath *)path {
-    return path.section == 0 && path.row > 0 ? path : nil;
+    return !_recentApps && path.section == 0 && path.row > 0 ? path : nil;
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
     [table deselectRowAtIndexPath:path animated:YES];
     if (path.row == 1) {
         UITableViewController *history = [[AUSAppHistoryController alloc] initWithStyle:UITableViewStyleInsetGrouped];
         [self.navigationController pushViewController:history animated:YES];
+    } else if (path.row == 2) {
+        AUSUsageListController *apps = [AUSUsageListController new];
+        apps->_recentApps = YES;
+        [self.navigationController pushViewController:apps animated:YES];
     }
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    if (path.section == 0 && path.row > 0) {
-        cell.textLabel.text = @"应用历史明细";
+    if (!_recentApps && path.section == 0 && path.row > 0) {
+        BOOL history = path.row == 1;
+        UIListContentConfiguration *content = [cell defaultContentConfiguration];
+        content.text = history ? @"应用历史明细" : @"近期使用应用";
+        content.secondaryText = history ? @"按日、周、月查看" : @"查看今日使用、耗电与播放时长";
+        content.image = [UIImage systemImageNamed:history ? @"calendar" : @"square.grid.2x2"];
+        cell.contentConfiguration = content;
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
     }
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    if (path.section == 0) {
+    if (!_recentApps && path.section == 0) {
         cell.textLabel.text = @"统计应用使用时长";
         UISwitch *toggle = [UISwitch new];
         toggle.accessibilityLabel = cell.textLabel.text;
@@ -448,7 +463,7 @@ static UIColor *RankColor(NSUInteger rank) {
         double seconds = [AUSPeriodKeys(NSDate.date).firstObject isEqual:off[@"day"]] ? [off[@"seconds"] doubleValue] : 0;
         NSString *duration = [NSString stringWithFormat:@"今日息屏时长  %@", AUSMinuteSecond(seconds)];
         [stack addArrangedSubview:UsageLabel(duration, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
-    } else if (path.section < 3) {
+    } else if (!_recentApps) {
         BOOL summary = path.section == 1;
         NSArray *titles = summary ? @[@"今日使用时长", @"本周累计", @"本月累计", @"本周日均", @"本月日均"] : @[@"游戏影音", @"通讯社交", @"系统应用", @"其他"];
         NSInteger index = summary ? path.row - 1 : path.row;
@@ -462,11 +477,7 @@ static UIColor *RankColor(NSUInteger rank) {
         NSString *bid = _ids[path.row];
         double seconds = [_times[bid] doubleValue], share = _total > 0 ? seconds / _total : 0;
         UILabel *name = UsageLabel([self nameForID:bid], UIFontTextStyleHeadline, UIColor.labelColor);
-        NSMutableAttributedString *title = [[NSMutableAttributedString alloc] initWithString:@"●  " attributes:@{NSForegroundColorAttributeName:RankColor(path.row)}];
-        [title appendAttributedString:[[NSAttributedString alloc] initWithString:name.text]];
-        name.accessibilityLabel = name.text;
-        name.attributedText = title;
-        stack.axis = UILayoutConstraintAxisHorizontal; stack.alignment = UIStackViewAlignmentCenter; stack.spacing = 12;
+        stack.axis = UILayoutConstraintAxisHorizontal; stack.alignment = UIStackViewAlignmentTop; stack.spacing = 12;
         UIImage *image = [_icons objectForKey:bid];
         if (!image && [UIImage respondsToSelector:@selector(_applicationIconImageForBundleIdentifier:format:scale:)]) image = [UIImage _applicationIconImageForBundleIdentifier:bid format:0 scale:self.traitCollection.displayScale];
         if (image) [_icons setObject:image forKey:bid];
@@ -476,7 +487,7 @@ static UIColor *RankColor(NSUInteger rank) {
         [stack addArrangedSubview:icon];
         UIStackView *text = [UIStackView new]; text.axis = UILayoutConstraintAxisVertical; text.spacing = 4;
         [stack addArrangedSubview:text]; [text addArrangedSubview:name];
-        NSString *detail = [NSString stringWithFormat:@"%@ · %@", [_formatter stringFromTimeInterval:seconds] ?: @"0 秒", [NSNumberFormatter localizedStringFromNumber:@(share) numberStyle:NSNumberFormatterPercentStyle]];
+        NSString *detail = [NSString stringWithFormat:@"前台 %@ · 占比 %@", [_formatter stringFromTimeInterval:seconds] ?: @"0 秒", [NSNumberFormatter localizedStringFromNumber:@(share) numberStyle:NSNumberFormatterPercentStyle]];
         NSDictionary *entry = _records[bid];
         NSNumber *count = entry[@"openToday"];
         NSInteger opens = [entry[@"openDay"] isEqual:_displayDay] && [count isKindOfClass:NSNumber.class] ? count.integerValue : 0;
