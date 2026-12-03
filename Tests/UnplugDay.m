@@ -1,18 +1,21 @@
 #import "../Sources/AUSUnplugDay.h"
 #include <assert.h>
 int main(void) { @autoreleasepool {
-    NSDate *midnight = [AUSCalendar() startOfDayForDate:NSDate.date];
-    NSDate *first = [midnight dateByAddingTimeInterval:-120];
-    NSDate *second = [midnight dateByAddingTimeInterval:-30];
-    NSDictionary *old = @{@"start":first, @"seconds":@60};
-    NSDictionary *row = AUSAccumulateUnplug(old, second, second, second);
-    assert([row[@"seconds"] doubleValue] == 60);
+    NSCalendar *calendar = AUSCalendar();
+    NSDate *midnight = [calendar startOfDayForDate:NSDate.date];
+    NSDate *start = [midnight dateByAddingTimeInterval:-120];
+    NSDate *six = [calendar dateBySettingHour:6 minute:0 second:0 ofDate:midnight options:0];
+    NSDictionary *row = @{@"start":start, @"seconds":@60};
+    row = AUSAccumulateUnplug(row, start, [midnight dateByAddingTimeInterval:-5], [midnight dateByAddingTimeInterval:5]);
+    assert([row[@"seconds"] doubleValue] == 70);
     assert([row writeToFile:@"saved.plist" atomically:YES]);
     row = [NSDictionary dictionaryWithContentsOfFile:@"saved.plist"];
-    row = AUSAccumulateUnplug(row, second, second, [second dateByAddingTimeInterval:15]);
-    assert([row[@"seconds"] doubleValue] == 75);
-    assert(AUSUnplugSeconds(row, AUSPeriodKeys(midnight).firstObject) == 0);
-    row = AUSAccumulateUnplug(row, second, [midnight dateByAddingTimeInterval:-5], [midnight dateByAddingTimeInterval:9]);
+    assert(AUSUnplugSeconds(row, AUSUnplugBoundary([six dateByAddingTimeInterval:-1])) == 70);
+    assert(AUSUnplugSeconds(row, AUSUnplugBoundary(six)) == 0);
+    row = AUSAccumulateUnplug(row, start, [six dateByAddingTimeInterval:-5], [six dateByAddingTimeInterval:9]);
     assert([row[@"seconds"] doubleValue] == 9);
-    puts("PASS same-day restore and midnight");
+    NSDate *next = [six dateByAddingTimeInterval:100];
+    row = AUSAccumulateUnplug(row, next, next, next);
+    assert([row[@"seconds"] doubleValue] == 0);
+    puts("PASS midnight, restore, six am and new unplug");
 } return 0; }

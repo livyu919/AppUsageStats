@@ -312,7 +312,7 @@ static NSString *AUSEnergyText(NSDictionary *record) {
         NSNumber *seconds = session[@"seconds"];
         if ([start isKindOfClass:NSDate.class] && [seconds isKindOfClass:NSNumber.class] && isfinite(seconds.doubleValue) && seconds.doubleValue >= 0) {
             NSString *when = [NSDateFormatter localizedStringFromDate:start dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle];
-            _unpluggedDetail = [NSString stringWithFormat:@"今日拔线后前台使用 %@\n最近一次拔线 %@", AUSMinuteSecond(AUSUnplugSeconds(session, _displayDay)), when];
+            _unpluggedDetail = [NSString stringWithFormat:@"本次拔线后前台使用 %@\n最近一次拔线 %@", AUSMinuteSecond(AUSUnplugSeconds(session, AUSUnplugBoundary(now))), when];
         }
     }
     memset(_averages, 0, sizeof(_averages));
