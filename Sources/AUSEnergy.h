@@ -23,7 +23,7 @@ static void sampleBatteryDrops(NSString *frontID, NSDictionary *pids, NSDate *no
         }
         NSInteger low = [base[@"low"] integerValue];
         NSInteger drop = MAX(0, low - percent);
-        if (span <= 0 || ([base[@"recorded"] boolValue] && !drop)) continue;
+        if (span <= 0 || drop <= 0) continue;
         updates[bid] = @[@(bg), @(drop)];
         dropBases[bid] = @{@"pid":apps[bid], @"bg":@(bg), @"low":@(MIN(low,percent)), @"recorded":@YES};
     }
