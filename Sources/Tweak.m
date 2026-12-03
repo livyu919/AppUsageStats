@@ -86,10 +86,9 @@ static void sampleDisplay(void) {
     if (off && !offSince) offSince = now;
 }
 
-static void updateSession(NSDate *identifier, double increment) {
-    NSDictionary *old = store[@"__unplugSession"];
-    double seconds = [old[@"start"] isEqual:identifier] ? [old[@"seconds"] doubleValue] : 0;
-    store[@"__unplugSession"] = @{@"start":identifier, @"seconds":@(seconds + increment)};
+#import "AUSUnplugDay.h"
+static void updateSession(NSDate *identifier, NSDate *from, NSDate *to) {
+    store[@"__unplugSession"] = AUSAccumulateUnplug(store[@"__unplugSession"], identifier, from, to);
 }
 
 typedef NS_ENUM(NSInteger, AUSUsageKind) { AUSForeground, AUSPlayback, AUSBackground, AUSMemoryExit };
@@ -107,7 +106,7 @@ static void recordDetail(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind k
     dispatch_async(writer, ^{
         if (!loadSessionStore()) return;
         if (kind == AUSForeground && identifier && boundary) {
-            updateSession(identifier, MAX(0.0, [to timeIntervalSinceDate:[boundary laterDate:from]]));
+            updateSession(identifier, [boundary laterDate:from], to);
         }
         [store removeObjectForKey:@"__dailyLeaders"];
         prepareHistory(store, AUSPeriodKeys(to));
@@ -379,7 +378,7 @@ static void sample(void) {
         NSDate *identifier = sessionStart;
         dispatch_async(writer, ^{
             if (!loadSessionStore()) return;
-            updateSession(identifier, 0);
+            updateSession(identifier, now, now);
             if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save unplug session");
         });
     }
