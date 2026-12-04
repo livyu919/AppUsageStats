@@ -69,7 +69,7 @@ static void sampleDisplay(void) {
     if (!displayRegistered || notify_get_state(displayToken, &state) != NOTIFY_STATUS_OK) return;
     NSDate *now = NSDate.date;
     BOOL off = enabled && state == 0;
-    if (offSince && (!off || [now timeIntervalSinceDate:offSince] >= 60)) {
+    if (offSince && (!off || [now timeIntervalSinceDate:offSince] >= 60 || ![AUSCalendar() isDate:offSince inSameDayAsDate:now])) {
         NSDate *from = offSince;
         dispatch_async(writer, ^{
             if (!loadSessionStore()) return;

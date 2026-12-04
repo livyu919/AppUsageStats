@@ -221,6 +221,9 @@ static NSString *AUSBatteryDropText(NSDictionary *record) {
     _icons = [NSCache new]; _icons.countLimit = 128;
     if (!_recentApps) {
     _clear = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemTrash target:self action:@selector(confirmClear)];
+    for (NSString *event in @[NSCalendarDayChangedNotification, UIApplicationSignificantTimeChangeNotification, UIApplicationDidBecomeActiveNotification]) {
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(usageDateChanged:) name:event object:nil];
+    }
     _clear.accessibilityLabel = @"清除近期使用时间";
     self.navigationItem.rightBarButtonItems = @[self.navigationItem.rightBarButtonItem, _clear];
     _ok = _fail = -1;
@@ -233,6 +236,9 @@ static NSString *AUSBatteryDropText(NSDictionary *record) {
     _formatter.allowedUnits = NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond;
     _formatter.maximumUnitCount = 2;
     _formatter.unitsStyle = NSDateComponentsFormatterUnitsStyleAbbreviated;
+}
+- (void)usageDateChanged:(__unused NSNotification *)note {
+    dispatch_async(dispatch_get_main_queue(), ^{ if (self.viewIfLoaded.window) [self reloadUsage]; });
 }
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self reloadUsage]; }
 - (void)dealloc { if (_clear && _ok >= 0) notify_cancel(_ok); if (_clear && _fail >= 0) notify_cancel(_fail); }
