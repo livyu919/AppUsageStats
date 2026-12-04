@@ -38,10 +38,12 @@ static NSDictionary *AUSHistoryDays(NSDictionary *root, NSString *month) {
 static NSString *AUSBatteryDropText(NSDictionary *record) {
     if (![record isKindOfClass:NSDictionary.class]) record = nil;
     NSString *(^amount)(NSString *, NSString *) = ^NSString *(NSString *samples, NSString *points) {
-        if ([record[samples] integerValue] <= 0) return @"暂无采样";
+        if ([record[samples] integerValue] <= 0) return @"暂无记录";
         return [NSString stringWithFormat:@"%ld%%", (long)[record[points] integerValue]];
     };
-    return [NSString stringWithFormat:@"前台使用期间整机掉电：%@\n后台驻留期间整机掉电：%@", amount(@"batteryDropSamples", @"batteryDropPoints"), amount(@"bgDropSamples", @"bgDropPoints")];
+    if ([record[@"batteryDropSamples"] integerValue] <= 0 && [record[@"bgDropSamples"] integerValue] <= 0)
+        return @"整机掉电：暂无记录";
+    return [NSString stringWithFormat:@"整机掉电　前台 %@ · 后台 %@", amount(@"batteryDropSamples", @"batteryDropPoints"), amount(@"bgDropSamples", @"bgDropPoints")];
 }
 
 @interface AUSAppHistoryController : UITableViewController
