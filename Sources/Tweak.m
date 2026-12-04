@@ -62,31 +62,39 @@ static BOOL loadSessionStore(void) {
 
 static int displayToken;
 static BOOL displayRegistered;
-// Main queue only. The writer keeps just the current local day's total.
-static NSDate *offSince;
+#import "AUSUnplugDay.h"
+// Main queue: elapsed time includes device sleep and ignores wall-clock adjustments.
+static uint64_t offSince;
 static void sampleDisplay(void) {
-    uint64_t state;
-    if (!displayRegistered || notify_get_state(displayToken, &state) != NOTIFY_STATUS_OK) return;
-    NSDate *now = NSDate.date;
-    BOOL off = enabled && state == 0;
-    if (offSince && (!off || [now timeIntervalSinceDate:offSince] >= 60 || ![AUSCalendar() isDate:offSince inSameDayAsDate:now])) {
-        NSDate *from = offSince;
+    static BOOL sawPower;
+    UIDeviceBatteryState power = UIDevice.currentDevice.batteryState;
+    BOOL unplugged = power == UIDeviceBatteryStateUnplugged;
+    BOOL disconnect = sawPower && unplugged;
+    if (unplugged) sawPower = NO;
+    else if (power == UIDeviceBatteryStateCharging || power == UIDeviceBatteryStateFull) sawPower = YES;
+    NSDate *boundary = disconnect ? AUSUnplugBoundary(NSDate.date) : nil;
+    uint64_t state, tick = mach_continuous_time();
+    BOOL off = enabled && unplugged && displayRegistered && notify_get_state(displayToken, &state) == NOTIFY_STATUS_OK && state == 0;
+    static mach_timebase_info_data_t scale;
+    if (!scale.denom) mach_timebase_info(&scale);
+    double elapsed = offSince ? (double)(tick - offSince) * scale.numer / scale.denom / 1e9 : 0;
+    BOOL flush = offSince && (!off || elapsed >= 60);
+    if (flush || boundary) {
+        double delta = flush ? elapsed : 0;
         dispatch_async(writer, ^{
             if (!loadSessionStore()) return;
-            NSDate *midnight = [AUSCalendar() startOfDayForDate:now];
-            NSString *day = AUSPeriodKeys(now).firstObject;
             NSDictionary *prior = store[@"__screenOff"];
-            double seconds = [day isEqual:prior[@"day"]] ? [prior[@"seconds"] doubleValue] : 0;
-            seconds += MAX(0, [now timeIntervalSinceDate:[midnight laterDate:from]]);
-            store[@"__screenOff"] = @{@"day":day, @"seconds":@(seconds)};
+            NSDate *cycle = prior[@"cycle"];
+            BOOL begin = boundary && ![boundary isEqual:cycle];
+            if (!begin && (!cycle || delta <= 0)) return;
+            store[@"__screenOff"] = @{@"cycle":begin ? boundary : cycle, @"seconds":@(begin ? 0 : [prior[@"seconds"] doubleValue] + delta)};
             if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save screen-off time");
         });
-        offSince = nil;
     }
-    if (off && !offSince) offSince = now;
+    if (!off) offSince = 0;
+    else if (!offSince || flush || disconnect) offSince = tick;
 }
 
-#import "AUSUnplugDay.h"
 static void updateSession(NSDate *identifier, NSDate *from, NSDate *to) {
     store[@"__unplugSession"] = AUSAccumulateUnplug(store[@"__unplugSession"], identifier, from, to);
 }

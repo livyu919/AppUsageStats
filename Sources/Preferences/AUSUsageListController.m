@@ -443,8 +443,7 @@ static UIColor *RankColor(NSUInteger rank) {
         [stack addArrangedSubview:UsageLabel(@"充电使用记录", UIFontTextStyleBody, UIColor.labelColor)];
         [stack addArrangedSubview:UsageLabel(_unpluggedDetail, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
         NSDictionary *off = _records[@"__screenOff"];
-        double seconds = [AUSPeriodKeys(NSDate.date).firstObject isEqual:off[@"day"]] ? [off[@"seconds"] doubleValue] : 0;
-        NSString *duration = [NSString stringWithFormat:@"今日息屏时长  %@", AUSMinuteSecond(seconds)];
+        NSString *duration = off[@"cycle"] ? [NSString stringWithFormat:@"本轮拔线后息屏时长  %@", AUSMinuteSecond([off[@"seconds"] doubleValue])] : @"本轮拔线后息屏时长  等待拔线";
         [stack addArrangedSubview:UsageLabel(duration, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
     } else if (!_recentApps) {
         BOOL summary = path.section == 1;
