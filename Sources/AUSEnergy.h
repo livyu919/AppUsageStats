@@ -11,6 +11,12 @@ static void sampleBatteryDrops(NSString *frontID, NSDictionary *pids, NSDate *no
     if (!dropBases) dropBases = [NSMutableDictionary new];
     NSMutableDictionary *apps = [pids mutableCopy];
     if (frontID && !apps[frontID]) apps[frontID] = @0;
+    // Drop all background baselines during overlap; never backfill that interval.
+    if (apps.count > (frontID ? 2u : 1u)) {
+        NSNumber *frontPID = frontID ? apps[frontID] : nil;
+        [apps removeAllObjects];
+        if (frontPID) apps[frontID] = frontPID;
+    }
     for (NSString *bid in dropBases.allKeys) if (!apps[bid]) [dropBases removeObjectForKey:bid];
     NSInteger percent = lroundf(level * 100);
     NSMutableDictionary *updates = [NSMutableDictionary new];
