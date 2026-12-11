@@ -21,6 +21,14 @@ static NSString *AUSMinuteSecond(double seconds) {
     return [NSString stringWithFormat:@"%ld 分钟 %ld 秒", (long)(total / 60), (long)(total % 60)];
 }
 
+static NSString *AUSUnplugDuration(double seconds) {
+    if (!isfinite(seconds) || seconds <= 0) return AUSMinuteSecond(0);
+    if (seconds < 60) return @"不足 1 分钟";
+    double minutes = floor(seconds / 60);
+    if (minutes < 60) return [NSString stringWithFormat:@"%.0f 分钟", minutes];
+    return [NSString stringWithFormat:@"%.0f 小时 %.0f 分钟", floor(minutes / 60), fmod(minutes, 60)];
+}
+
 static NSString *AUSAppName(NSString *bid) {
     Class cls = NSClassFromString(@"LSApplicationProxy");
     id app = [cls respondsToSelector:@selector(applicationProxyForIdentifier:)] ? [cls applicationProxyForIdentifier:bid] : nil;
@@ -305,7 +313,7 @@ static NSString *AUSBatteryDropText(NSDictionary *record) {
         NSNumber *seconds = session[@"seconds"];
         if ([start isKindOfClass:NSDate.class] && [seconds isKindOfClass:NSNumber.class] && isfinite(seconds.doubleValue) && seconds.doubleValue >= 0) {
             NSString *when = [NSDateFormatter localizedStringFromDate:start dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle];
-            _unpluggedDetail = [NSString stringWithFormat:@"本次拔线后前台使用 %@\n最近一次拔线 %@", AUSMinuteSecond(AUSUnplugSeconds(session, AUSUnplugBoundary(now))), when];
+            _unpluggedDetail = [NSString stringWithFormat:@"本次拔线后前台使用 %@\n最近一次拔线 %@", AUSUnplugDuration(AUSUnplugSeconds(session, AUSUnplugBoundary(now))), when];
         }
     }
     memset(_averages, 0, sizeof(_averages));
