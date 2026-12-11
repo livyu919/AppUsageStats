@@ -96,7 +96,8 @@ static void sampleDisplay(float batteryLevel) {
 }
 
 static void updateSession(NSDate *identifier, NSDate *from, NSDate *to) {
-    store[@"__unplugSession"] = AUSAccumulateUnplug(store[@"__unplugSession"], identifier, from, to);
+    float batteryLevel = [store[@"__unplugSession"][@"batteryLevel"] floatValue];
+    store[@"__unplugSession"] = AUSAccumulateUnplug(store[@"__unplugSession"], identifier, from, to, batteryLevel);
 }
 
 typedef NS_ENUM(NSInteger, AUSUsageKind) { AUSForeground, AUSPlayback, AUSBackground, AUSMemoryExit };
@@ -387,7 +388,7 @@ static void sample(void) {
         NSDate *identifier = sessionStart;
         dispatch_async(writer, ^{
             if (!loadSessionStore()) return;
-            store[@"__unplugSession"] = AUSAccumulateUnplug(nil, identifier, now, now);
+            store[@"__unplugSession"] = AUSAccumulateUnplug(nil, identifier, now, now, level);
             if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save unplug session");
         });
     }
