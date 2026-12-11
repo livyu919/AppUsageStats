@@ -65,16 +65,16 @@ static BOOL displayRegistered;
 #import "AUSUnplugDay.h"
 // Main queue: elapsed time includes device sleep and ignores wall-clock adjustments.
 static uint64_t offSince;
-static void sampleDisplay(void) {
+static void sampleDisplay(float batteryLevel) {
     static BOOL sawPower;
     UIDeviceBatteryState power = UIDevice.currentDevice.batteryState;
     BOOL unplugged = power == UIDeviceBatteryStateUnplugged;
-    BOOL disconnect = sawPower && unplugged;
+    BOOL disconnect = sawPower && unplugged && batteryLevel > .20f;
     if (unplugged) sawPower = NO;
     else if (power == UIDeviceBatteryStateCharging || power == UIDeviceBatteryStateFull) sawPower = YES;
-    NSDate *boundary = disconnect ? AUSUnplugBoundary(NSDate.date) : nil;
+    NSDate *boundary = disconnect ? NSDate.date : nil;
     uint64_t state, tick = mach_continuous_time();
-    BOOL off = enabled && unplugged && displayRegistered && notify_get_state(displayToken, &state) == NOTIFY_STATUS_OK && state == 0;
+    BOOL off = enabled && unplugged && batteryLevel > .20f && displayRegistered && notify_get_state(displayToken, &state) == NOTIFY_STATUS_OK && state == 0;
     static mach_timebase_info_data_t scale;
     if (!scale.denom) mach_timebase_info(&scale);
     double elapsed = offSince ? (double)(tick - offSince) * scale.numer / scale.denom / 1e9 : 0;
@@ -85,9 +85,9 @@ static void sampleDisplay(void) {
             if (!loadSessionStore()) return;
             NSDictionary *prior = store[@"__screenOff"];
             NSDate *cycle = prior[@"cycle"];
-            BOOL begin = boundary && ![boundary isEqual:cycle];
+            BOOL begin = boundary != nil;
             if (!begin && (!cycle || delta <= 0)) return;
-            store[@"__screenOff"] = @{@"cycle":begin ? boundary : cycle, @"seconds":@(begin ? 0 : [prior[@"seconds"] doubleValue] + delta)};
+            store[@"__screenOff"] = @{ @"cycle":begin ? boundary : cycle, @"seconds":@(begin ? 0 : [prior[@"seconds"] doubleValue] + delta)};
             if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save screen-off time");
         });
     }
@@ -369,7 +369,7 @@ static void sampleApplications(NSDate *now, double tick, float batteryLevel) {
     sampleBatteryDrops(frontID, residentPIDs, now, continuous, enabled ? batteryLevel : -1.f);
 }
 static void sample(void) {
-    sampleDisplay();
+    sampleDisplay(UIDevice.currentDevice.batteryLevel);
     NSDate *now = NSDate.date;
     double tick = NSProcessInfo.processInfo.systemUptime;
     UIDevice *device = UIDevice.currentDevice;
@@ -483,7 +483,7 @@ static void aus_init(void) {
         for (NSString *name in @[UIDeviceBatteryStateDidChangeNotification, UIDeviceBatteryLevelDidChangeNotification]) {
             [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note){ sample(); }];
         }
-        displayRegistered = notify_register_dispatch("com.apple.iokit.hid.displayStatus", &displayToken, dispatch_get_main_queue(), ^(int unused){ (void)unused; sampleDisplay(); }) == NOTIFY_STATUS_OK;
+        displayRegistered = notify_register_dispatch("com.apple.iokit.hid.displayStatus", &displayToken, dispatch_get_main_queue(), ^(int unused){ (void)unused; sampleDisplay(UIDevice.currentDevice.batteryLevel); }) == NOTIFY_STATUS_OK;
         readSetting(); dispatch_resume(timer);
     });
 }
