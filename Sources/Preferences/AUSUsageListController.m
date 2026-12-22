@@ -54,6 +54,8 @@ static NSString *AUSBatteryDropText(NSDictionary *record) {
     return [NSString stringWithFormat:@"整机掉电　前台 %@ · 后台 %@", amount(@"batteryDropSamples", @"batteryDropPoints"), amount(@"bgDropSamples", @"bgDropPoints")];
 }
 
+#import "AUSHistorySort.h"
+
 @interface AUSAppHistoryController : UITableViewController
 @end
 
@@ -149,7 +151,9 @@ static NSString *AUSBatteryDropText(NSDictionary *record) {
         }
     }
     _totals = totals;
-    _ids = [totals.allKeys sortedArrayUsingSelector:@selector(compare:)];
+    _ids = [totals.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        return AUSCompareHistoryIDs(a, b, totals, _days ?: @{});
+    }];
     [self.tableView reloadData];
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return MAX(1, (NSInteger)_ids.count); }
