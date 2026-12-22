@@ -66,17 +66,23 @@ static BOOL displayRegistered;
 // Main queue: elapsed time includes device sleep and ignores wall-clock adjustments.
 static uint64_t offSince;
 static void sampleDisplay(float batteryLevel) {
-    static BOOL sawPower;
+    static BOOL sawPower, pendingUnplug, validCycle;
+    static uint64_t unplugSince;
     UIDeviceBatteryState power = UIDevice.currentDevice.batteryState;
     BOOL unplugged = power == UIDeviceBatteryStateUnplugged;
-    BOOL disconnect = sawPower && unplugged && batteryLevel > .20f;
-    if (unplugged) sawPower = NO;
-    else if (power == UIDeviceBatteryStateCharging || power == UIDeviceBatteryStateFull) sawPower = YES;
-    NSDate *boundary = disconnect ? NSDate.date : nil;
-    uint64_t state, tick = mach_continuous_time();
-    BOOL off = enabled && unplugged && batteryLevel > .20f && displayRegistered && notify_get_state(displayToken, &state) == NOTIFY_STATUS_OK && state == 0;
+    uint64_t tick = mach_continuous_time(), state = 1;
     static mach_timebase_info_data_t scale;
     if (!scale.denom) mach_timebase_info(&scale);
+    double sinceUnplug = unplugSince ? (double)(tick - unplugSince) * scale.numer / scale.denom / 1e9 : 0;
+    if (power == UIDeviceBatteryStateCharging || power == UIDeviceBatteryStateFull) {
+        sawPower = (pendingUnplug || validCycle) ? batteryLevel > .20f : (sawPower || batteryLevel > .20f);
+        pendingUnplug = NO; unplugSince = 0; validCycle = NO; offSince = 0;
+    }
+    if (unplugged && sawPower && !pendingUnplug) { pendingUnplug = YES; unplugSince = tick; }
+    BOOL confirmed = unplugged && pendingUnplug && sinceUnplug >= 10.0;
+    NSDate *boundary = confirmed && !validCycle ? NSDate.date : nil;
+    BOOL off = enabled && (validCycle || confirmed) && unplugged && batteryLevel > .20f && displayRegistered && notify_get_state(displayToken, &state) == NOTIFY_STATUS_OK && state == 0;
+    if (boundary) { validCycle = YES; if (off) offSince = unplugSince; }
     double elapsed = offSince ? (double)(tick - offSince) * scale.numer / scale.denom / 1e9 : 0;
     BOOL flush = offSince && (!off || elapsed >= 60);
     if (flush || boundary) {
@@ -85,14 +91,13 @@ static void sampleDisplay(float batteryLevel) {
             if (!loadSessionStore()) return;
             NSDictionary *prior = store[@"__screenOff"];
             NSDate *cycle = prior[@"cycle"];
-            BOOL begin = boundary != nil;
-            if (!begin && (!cycle || delta <= 0)) return;
-            store[@"__screenOff"] = @{ @"cycle":begin ? boundary : cycle, @"seconds":@(begin ? 0 : [prior[@"seconds"] doubleValue] + delta)};
+            if (boundary) store[@"__screenOff"] = @{ @"cycle":boundary, @"seconds":@0 };
+            else if (cycle && delta > 0) store[@"__screenOff"] = @{ @"cycle":cycle, @"seconds":@([prior[@"seconds"] doubleValue] + delta) };
             if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save screen-off time");
         });
     }
     if (!off) offSince = 0;
-    else if (!offSince || flush || disconnect) offSince = tick;
+    else if (!offSince || flush) offSince = tick;
 }
 
 static void updateSession(NSDate *identifier, NSDate *from, NSDate *to) {
