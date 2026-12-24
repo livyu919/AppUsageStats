@@ -388,12 +388,18 @@ static void sample(void) {
     AUSPowerPhase nextObserved = AUSNextPowerPhase(observedPhase, state, level);
     BOOL observedUnplug = observedPhase == AUSPlugged && nextObserved == AUSCounting;
     observedPhase = nextObserved;
+    static NSDictionary *chargeObservation;
+    static mach_timebase_info_data_t chargeScale;
+    if (!chargeScale.denom) mach_timebase_info(&chargeScale);
+    double chargeTick = (double)mach_continuous_time() * chargeScale.numer / chargeScale.denom / 1e9;
+    chargeObservation = AUSObserveCharge(chargeObservation, state, level, chargeTick);
     if (observedUnplug) {
         sessionStart = now;
         NSDate *identifier = sessionStart;
+        NSNumber *chargeStartLevel = chargeObservation[AUSChargeStartLevelKey];
         dispatch_async(writer, ^{
             if (!loadSessionStore()) return;
-            store[@"__unplugSession"] = AUSAccumulateUnplug(nil, identifier, now, now, level);
+            store[@"__unplugSession"] = AUSBeginUnplug(identifier, level, chargeStartLevel);
             if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save unplug session");
         });
     }

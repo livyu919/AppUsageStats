@@ -42,7 +42,7 @@ EOF
 cat > "$stage/DEBIAN/control" <<EOF
 Package: com.test.appusagestats
 Name: 应用使用统计
-Version: 1.1.22
+Version: 1.1.23
 Architecture: $APELIN_ARCHITECTURE
 Description: 统计所有应用的使用时长，支持日/周/月/累计查看
 Maintainer: Liv

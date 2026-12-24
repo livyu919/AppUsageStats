@@ -1,5 +1,6 @@
 #pragma once
 #import "AUSShared.h"
+#import "AUSChargeSession.h"
 
 static inline NSDate *AUSUnplugBoundary(NSDate *date) {
     NSCalendar *calendar = AUSCalendar();
@@ -18,8 +19,8 @@ static inline double AUSUnplugSeconds(NSDictionary *record, NSDate *boundary) {
     return current ? [record[@"seconds"] doubleValue] : 0;
 }
 
-// Starting a new session is explicit: the disconnect handler passes nil.
 // A restored CFPreferences date can retain fractions lost in the stats plist.
+// The existing record, not exact date equality, owns the original readings.
 static inline NSDictionary *AUSAccumulateUnplug(NSDictionary *prior, NSDate *identifier, NSDate *from, NSDate *to, float batteryLevel) {
     NSDate *boundary = AUSUnplugBoundary(to);
     double increment = MAX(0, [to timeIntervalSinceDate:[from laterDate:boundary]]);
@@ -28,6 +29,12 @@ static inline NSDictionary *AUSAccumulateUnplug(NSDictionary *prior, NSDate *ide
     record[@"start"] = identifier;
     record[@"periodStart"] = boundary;
     record[@"seconds"] = @(saved + increment);
-    if (!prior || ![prior[@"start"] isEqual:identifier]) record[@"batteryLevel"] = @(batteryLevel);
+    if (!record[@"batteryLevel"]) record[@"batteryLevel"] = @(batteryLevel);
+    return record;
+}
+
+static inline NSDictionary *AUSBeginUnplug(NSDate *identifier, float batteryLevel, NSNumber *chargeStartLevel) {
+    NSMutableDictionary *record = [AUSAccumulateUnplug(nil, identifier, identifier, identifier, batteryLevel) mutableCopy];
+    if (chargeStartLevel) record[AUSChargeStartLevelKey] = chargeStartLevel;
     return record;
 }
