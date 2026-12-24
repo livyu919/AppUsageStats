@@ -1,5 +1,6 @@
 #import <Preferences/PSListController.h>
 #import "AUSUnplugDay.h"
+#import "AUSAppDuration.h"
 #import <notify.h>
 @interface UIImage (AUSIcons)
 + (UIImage *)_applicationIconImageForBundleIdentifier:(NSString *)identifier format:(NSInteger)format scale:(CGFloat)scale;
@@ -180,7 +181,7 @@ static NSString *AUSBatteryDropText(NSDictionary *record) {
         content.imageProperties.maximumSize = CGSizeMake(40, 40);
         content.text = AUSAppName(bid);
         content.secondaryTextProperties.numberOfLines = 0;
-        content.secondaryText = [NSString stringWithFormat:@"前台 %@ · 后台 %@\n打开 %.0f 次 · 使用 %.0f 次 · 回收 %.0f 次", AUSMinuteSecond([sum[@"foreground"] doubleValue]), AUSMinuteSecond([sum[@"background"] doubleValue]), [sum[@"opens"] doubleValue], [sum[@"uses"] doubleValue], [sum[@"kills"] doubleValue]];
+        content.secondaryText = [NSString stringWithFormat:@"前台 %@ · 后台 %@\n打开 %.0f 次 · 使用 %.0f 次 · 回收 %.0f 次", AUSAppDuration([sum[@"foreground"] doubleValue]), AUSAppDuration([sum[@"background"] doubleValue]), [sum[@"opens"] doubleValue], [sum[@"uses"] doubleValue], [sum[@"kills"] doubleValue]];
         if (sum[@"playback"]) content.secondaryText = [content.secondaryText stringByAppendingFormat:@"\n播放时长 %@", AUSMinuteSecond([sum[@"playback"] doubleValue])];
         content.secondaryText = [content.secondaryText stringByAppendingFormat:@"\n%@", AUSBatteryDropText(sum)];
     } else {
@@ -481,14 +482,14 @@ static UIColor *RankColor(NSUInteger rank) {
         [stack addArrangedSubview:icon];
         UIStackView *text = [UIStackView new]; text.axis = UILayoutConstraintAxisVertical; text.spacing = 4;
         [stack addArrangedSubview:text]; [text addArrangedSubview:name];
-        NSString *detail = [NSString stringWithFormat:@"前台 %@ · 占比 %@", [_formatter stringFromTimeInterval:seconds] ?: @"0 秒", [NSNumberFormatter localizedStringFromNumber:@(share) numberStyle:NSNumberFormatterPercentStyle]];
+        NSString *detail = [NSString stringWithFormat:@"前台 %@ · 占比 %@", AUSAppDuration(seconds), [NSNumberFormatter localizedStringFromNumber:@(share) numberStyle:NSNumberFormatterPercentStyle]];
         NSDictionary *entry = _records[bid];
         NSNumber *count = entry[@"openToday"];
         NSInteger opens = [entry[@"openDay"] isEqual:_displayDay] && [count isKindOfClass:NSNumber.class] ? count.integerValue : 0;
         detail = [detail stringByAppendingFormat:@" · 今日打开 %ld 次", (long)opens];
         [text addArrangedSubview:UsageLabel(detail, UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
         double bg = [entry[@"bgDay"] isEqual:_displayDay] ? [entry[@"bgToday"] doubleValue] : 0;
-        [text addArrangedSubview:UsageLabel([NSString stringWithFormat:@"今日后台时长 %@", AUSMinuteSecond(bg)], UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
+        [text addArrangedSubview:UsageLabel([NSString stringWithFormat:@"今日后台时长 %@", AUSAppDuration(bg)], UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
         NSInteger kills = [entry[@"killDay"] isEqual:_displayDay] ? [entry[@"killToday"] integerValue] : 0;
         [text addArrangedSubview:UsageLabel([NSString stringWithFormat:@"今日系统回收后台 %ld 次（内存）", (long)kills], UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
         [text addArrangedSubview:UsageLabel(AUSBatteryDropText(_todayHistory[bid]), UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
