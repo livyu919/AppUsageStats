@@ -35,24 +35,29 @@ int main(void) { @autoreleasepool {
     at(u, 18, YES, 0, 0);
     at(u, 22, NO, 0, 0);
     at(u, 25, NO, 6, 4);
-    at(c, 27, YES, 8, 0); // settle lit and immediately clear off
-    at(UIDeviceBatteryStateFull, 28, NO, 8, 0);
-    at(u, 29, YES, 8, 0);
-    at(u, 39, NO, 8, 10);
-    at(u, 42, YES, 11, 10);
+    at(c, 27, YES, 0, 0);
+    assert(store[@"__unplugSession"][@"batteryLevel"]);
+    assert([[[NSDictionary dictionaryWithContentsOfFile:AUSStatsPath] objectForKey:@"__unplugSession"][@"seconds"] doubleValue] == 0);
+    store[@"__unplugSession"][@"seconds"] = @77; // simulate attached 1.3.1 record
+    assert([store writeToFile:AUSStatsPath atomically:YES]);
     reload();
-    at(u, 100, YES, 11, 10); // no invented recovery gap
-    at(u, 103, NO, 11, 13);
-    at(c, 105, NO, 13, 0);
+    at(UIDeviceBatteryStateFull, 28, NO, 0, 0);
+    at(u, 29, YES, 0, 0);
+    at(u, 39, NO, 0, 10);
+    at(u, 42, YES, 3, 10);
     reload();
-    at(c, 86400, NO, 13, 0);
-    at(u, 86401, NO, 13, 0);
-    at(c, 86411, NO, 23, 0); // first confirmation arrives on replug
-    at(u, 86412, NO, 23, 0);
-    at(c, 86415, NO, 23, 0);
+    at(u, 100, YES, 3, 10); // same unplug, no recovery gap
+    at(u, 103, NO, 3, 13);
+    at(c, 105, NO, 0, 0);
     reload();
-    at(u, 86416, NO, 23, 0);
-    at(u, 86426, YES, 33, 0);
+    at(c, 86400, NO, 0, 0);
+    at(u, 86401, NO, 0, 0);
+    at(c, 86411, NO, 0, 0); // attachment wins at deadline
+    at(u, 86412, NO, 0, 0);
+    at(c, 86415, NO, 0, 0);
+    reload();
+    at(u, 86416, NO, 0, 0);
+    at(u, 86426, YES, 10, 0);
     assert(fabs([store[@"__unplugSession"][@"batteryLevel"] doubleValue] - .12) < .00001);
     puts("PASS charge timing: low battery, exact deadline, brief connections, repeated cycles, persistence");
 } return 0; }

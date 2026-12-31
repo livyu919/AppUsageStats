@@ -83,6 +83,15 @@ static void restoreCycle(NSDictionary *off, NSDictionary *usage) {
     if ([off[@"attached"] boolValue]) {
         cyclePhase = AUSAttached;
         chargeObservation = @{@"attached":@YES};
+        // 1.3.1 retained lit seconds while attached. Drop those on upgrade.
+        if ([usage[@"seconds"] doubleValue] != 0) {
+            dispatch_async(writer, ^{
+                NSMutableDictionary *row = [usage mutableCopy];
+                row[@"seconds"] = @0;
+                store[@"__unplugSession"] = row;
+                if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot clear legacy charge time");
+            });
+        }
     }
     else if ([cycleStart isKindOfClass:NSDate.class]) cyclePhase = AUSActive;
     else cyclePhase = AUSIdle;
@@ -133,10 +142,15 @@ static void sampleCycle(NSDate *now, UIDeviceBatteryState power, float level,
     dispatch_async(writer, ^{
         if (!loadSessionStore()) return;
         NSDictionary *prior = store[@"__unplugSession"];
-        if (confirmed || lit) {
-            NSMutableDictionary *row = [(confirmed ? readings : prior) mutableCopy] ?: [NSMutableDictionary new];
-            row[@"start"] = startDate;
-            row[@"seconds"] = @([prior[@"seconds"] doubleValue] + lit);
+        // Attachment wins even when this sample also confirms a ten-second detach.
+        if (reset || confirmed || lit) {
+            NSMutableDictionary *row = [(confirmed ? readings : prior) mutableCopy];
+            if (!reset || row) {
+                if (!row) row = [NSMutableDictionary new];
+                if (!reset) row[@"start"] = startDate;
+                double saved = confirmed ? 0 : [prior[@"seconds"] doubleValue];
+                row[@"seconds"] = @(reset ? 0 : saved + lit);
+            }
             store[@"__unplugSession"] = row;
         }
         if (reset || confirmed || dark) {
