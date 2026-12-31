@@ -67,6 +67,9 @@ static BOOL displayRegistered;
 typedef NS_ENUM(NSUInteger, AUSDisplayPhase) {
     AUSDisplayIdle, AUSAttachPending, AUSAttachConfirmed, AUSDetachPending, AUSDetachConfirmed
 };
+// Persist system display-on time independently of per-app foreground details.
+static BOOL usageDisplayOff = YES;
+static NSDate *usageDisplaySample;
 static void sampleDisplayAt(UIDeviceBatteryState power, uint64_t tick, BOOL displayOff) {
     static AUSDisplayPhase phase;
     static uint64_t edge, last;
@@ -115,10 +118,46 @@ static void sampleDisplayAt(UIDeviceBatteryState power, uint64_t tick, BOOL disp
     }
 }
 
+static void recordDisplayUsageAt(NSDate *now, BOOL displayOff) {
+    if (!usageDisplaySample) {
+        usageDisplaySample = now;
+        usageDisplayOff = displayOff;
+        return;
+    }
+    NSTimeInterval elapsed = [now timeIntervalSinceDate:usageDisplaySample];
+    NSDate *from = usageDisplaySample;
+    BOOL wasOff = usageDisplayOff;
+    usageDisplaySample = now;
+    usageDisplayOff = displayOff;
+    // Never fill a reboot, suspend, or wall-clock discontinuity gap.
+    if (wasOff || elapsed <= 0 || elapsed > 5) return;
+    dispatch_async(writer, ^{
+        if (!loadSessionStore()) return;
+        NSCalendar *calendar = AUSCalendar();
+        for (NSDate *cursor = from; [cursor compare:now] == NSOrderedAscending;) {
+            NSDate *midnight = [calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:[calendar startOfDayForDate:cursor] options:0];
+            if (!midnight || [midnight compare:cursor] != NSOrderedDescending) return;
+            NSDate *end = [midnight earlierDate:now];
+            NSArray *keys = AUSPeriodKeys(cursor);
+            double seconds = [end timeIntervalSinceDate:cursor];
+            NSMutableDictionary *history = [store[AUSHistoryKey] mutableCopy] ?: [@{@"month":keys[2], @"days":@{}} mutableCopy];
+            if (![history[@"month"] isEqual:keys[2]]) history = [@{@"month":keys[2], @"days":@{}} mutableCopy];
+            NSMutableDictionary *days = [history[@"days"] mutableCopy] ?: [NSMutableDictionary new];
+            NSMutableDictionary *row = [days[keys[0]] mutableCopy] ?: [NSMutableDictionary new];
+            row[@"display"] = @([row[@"display"] doubleValue] + seconds);
+            days[keys[0]] = row; history[@"days"] = days; store[AUSHistoryKey] = history;
+            [store removeObjectForKey:@"__dailyLeaders"];
+            if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save display usage");
+            cursor = end;
+        }
+    });
+}
 static void sampleDisplay(float batteryLevel) {
     (void)batteryLevel;
     uint64_t state = 1;
-    BOOL displayOff = displayRegistered && notify_get_state(displayToken, &state) == NOTIFY_STATUS_OK && state == 0;
+    if (!displayRegistered || notify_get_state(displayToken, &state) != NOTIFY_STATUS_OK) return;
+    BOOL displayOff = state == 0;
+    recordDisplayUsageAt(NSDate.date, displayOff);
     sampleDisplayAt(UIDevice.currentDevice.batteryState, mach_continuous_time(), displayOff);
 }
 

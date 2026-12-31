@@ -332,7 +332,7 @@ static NSString *AUSBatteryDropText(NSDictionary *record) {
         if (![entry isKindOfClass:NSDictionary.class]) continue;
         for (NSUInteger i = 0; i < 3; i++) {
             NSNumber *n = entry[fields[i]];
-            if ([entry[keyFields[i]] isEqual:keys[i]] && [n isKindOfClass:NSNumber.class] && isfinite(n.doubleValue) && n.doubleValue > 0) _averages[i] += n.doubleValue;
+            if (i > 0 && [entry[keyFields[i]] isEqual:keys[i]] && [n isKindOfClass:NSNumber.class] && isfinite(n.doubleValue) && n.doubleValue > 0) _averages[i] += n.doubleValue;
         }
         NSNumber *play = entry[@"playToday"];
         BOOL hasPlayback = [entry[@"playDay"] isEqual:keys[0]] && [play isKindOfClass:NSNumber.class] && isfinite(play.doubleValue) && play.doubleValue > 0;
@@ -346,6 +346,21 @@ static NSString *AUSBatteryDropText(NSDictionary *record) {
         }
         times[bid] = amount; _total += amount.doubleValue;
         _categories[[self categoryForID:bid]] += amount.doubleValue;
+    }
+    NSDictionary *displayDays = AUSHistoryDays(_records, keys[2]);
+    _averages[0] = [displayDays[keys[0]][@"display"] doubleValue];
+    for (NSString *dayKey in displayDays) {
+        NSDictionary *parts = displayDays[dayKey];
+        if (![parts isKindOfClass:NSDictionary.class]) continue;
+        NSDateFormatter *parser = [NSDateFormatter new];
+        parser.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        parser.calendar = AUSCalendar(); parser.timeZone = NSTimeZone.localTimeZone; parser.dateFormat = @"yyyy-MM-dd";
+        NSDate *date = [parser dateFromString:dayKey];
+        if (!date) continue;
+        NSArray *period = AUSPeriodKeys(date);
+        double value = [parts[@"display"] doubleValue];
+        if ([period[1] isEqual:keys[1]]) _averages[1] += value;
+        if ([period[2] isEqual:keys[2]]) _averages[2] += value;
     }
     _averages[3] = _averages[1] / ((day.weekday + 5) % 7 + 1);
     _averages[4] = _averages[2] / MAX(1, day.day);
