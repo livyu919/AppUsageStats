@@ -12,6 +12,8 @@ static void at(UIDeviceBatteryState power, double t, BOOL off, double lit, doubl
     uint64_t tick = llround(t * NSEC_PER_SEC * scale.denom / scale.numer);
     sampleCycle([NSDate dateWithTimeIntervalSinceReferenceDate:t], power, .12f, tick, YES, off);
     dispatch_sync(writer, ^{});
+    if (fabs([store[@"__unplugSession"][@"seconds"] doubleValue] - lit) >= .00001)
+        fprintf(stderr, "t %.2f: expected %.2f got %.2f\n", t, lit, [store[@"__unplugSession"][@"seconds"] doubleValue]);
     assert(fabs([store[@"__unplugSession"][@"seconds"] doubleValue] - lit) < .00001);
     assert(fabs([store[@"__screenOff"][@"seconds"] doubleValue] - dark) < .00001);
 }
@@ -35,29 +37,35 @@ int main(void) { @autoreleasepool {
     at(u, 18, YES, 0, 0);
     at(u, 22, NO, 0, 0);
     at(u, 25, NO, 6, 4);
-    at(c, 27, YES, 0, 0);
-    assert(store[@"__unplugSession"][@"batteryLevel"]);
-    assert([[[NSDictionary dictionaryWithContentsOfFile:AUSStatsPath] objectForKey:@"__unplugSession"][@"seconds"] doubleValue] == 0);
-    store[@"__unplugSession"][@"seconds"] = @77; // simulate attached 1.3.1 record
-    assert([store writeToFile:AUSStatsPath atomically:YES]);
+    at(c, 27, YES, 8, 0);
     reload();
-    at(UIDeviceBatteryStateFull, 28, NO, 0, 0);
-    at(u, 29, YES, 0, 0);
-    at(u, 39, NO, 0, 10);
-    at(u, 42, YES, 3, 10);
+    at(UIDeviceBatteryStateFull, 32, NO, 8, 0);
+    at(u, 36.9, NO, 8, 0); // 9.9s: retain
+    at(u, 40.9, YES, 8, 0);
     reload();
-    at(u, 100, YES, 3, 10); // same unplug, no recovery gap
-    at(u, 103, NO, 3, 13);
-    at(c, 105, NO, 0, 0);
+    at(u, 40.9, YES, 8, 0);
+    at(u, 46.9, NO, 12, 6);
+    at(c, 48.9, NO, 14, 0);
+    at(u, 56, YES, 14, 0); // second short charge
+    at(c, 58, NO, 14, 0); // discard short detach
+    at(u, 66, NO, 14, 0);
+    at(u, 76, YES, 24, 0);
     reload();
-    at(c, 86400, NO, 0, 0);
-    at(u, 86401, NO, 0, 0);
-    at(c, 86411, NO, 0, 0); // attachment wins at deadline
-    at(u, 86412, NO, 0, 0);
-    at(c, 86415, NO, 0, 0);
+    at(u, 100, YES, 24, 0);
+    at(u, 103, NO, 24, 3);
+    at(c, 105, NO, 26, 0);
     reload();
-    at(u, 86416, NO, 0, 0);
-    at(u, 86426, YES, 10, 0);
+    at(c, 114.9, NO, 26, 0);
+    at(u, 115, NO, 0, 0); // first deadline sample is detach
+    at(u, 125, YES, 10, 0);
+    at(c, 126, NO, 10, 0);
+    at(UIDeviceBatteryStateFull, 136, NO, 0, 0);
+    reload();
+    at(c, 150, NO, 0, 0);
+    at(u, 151, NO, 0, 0);
+    at(c, 161, NO, 10, 0);
+    at(u, 172, NO, 0, 0); // long attachment without intermediate samples
+    at(u, 182, YES, 10, 0);
     assert(fabs([store[@"__unplugSession"][@"batteryLevel"] doubleValue] - .12) < .00001);
     puts("PASS charge timing: low battery, exact deadline, brief connections, repeated cycles, persistence");
 } return 0; }

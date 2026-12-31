@@ -72,7 +72,7 @@ static AUSCyclePhase cyclePhase;
 static NSDate *cycleStart;
 static NSDictionary *cycleReadings, *chargeObservation;
 static uint64_t edgeTick, lastCycleTick;
-static BOOL priorKnown, priorOff;
+static BOOL priorKnown, priorOff, waitingForReset;
 static double pendingLit, pendingDark;
 
 static void restoreCycle(NSDictionary *off, NSDictionary *usage) {
@@ -80,18 +80,19 @@ static void restoreCycle(NSDictionary *off, NSDictionary *usage) {
     pendingLit = pendingDark = 0;
     cycleReadings = chargeObservation = nil;
     cycleStart = usage[@"start"];
-    if ([off[@"attached"] boolValue]) {
+    waitingForReset = NO;
+    if ([off[@"pending"] boolValue]) {
+        cyclePhase = AUSPending;
+        edgeTick = [off[@"edge"] unsignedLongLongValue];
+        cycleReadings = off[@"readings"];
+        cycleStart = cycleReadings[@"start"];
+        pendingLit = [off[@"lit"] doubleValue];
+        pendingDark = [off[@"dark"] doubleValue];
+    } else if ([off[@"attached"] boolValue]) {
         cyclePhase = AUSAttached;
         chargeObservation = @{@"attached":@YES};
-        // 1.3.1 retained lit seconds while attached. Drop those on upgrade.
-        if ([usage[@"seconds"] doubleValue] != 0) {
-            dispatch_async(writer, ^{
-                NSMutableDictionary *row = [usage mutableCopy];
-                row[@"seconds"] = @0;
-                store[@"__unplugSession"] = row;
-                if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot clear legacy charge time");
-            });
-        }
+        edgeTick = [off[@"edge"] unsignedLongLongValue];
+        waitingForReset = [off[@"waiting"] boolValue];
     }
     else if ([cycleStart isKindOfClass:NSDate.class]) cyclePhase = AUSActive;
     else cyclePhase = AUSIdle;
@@ -106,6 +107,12 @@ static void sampleCycle(NSDate *now, UIDeviceBatteryState power, float level,
     BOOL detached = power == UIDeviceBatteryStateUnplugged;
     chargeObservation = AUSObserveCharge(chargeObservation, power, level, tick * unit);
     BOOL reset = plugged && cyclePhase != AUSAttached;
+    uint64_t deadline = (10ULL * NSEC_PER_SEC * scale.denom + scale.numer - 1) / scale.numer;
+    BOOL leaving = detached && cyclePhase == AUSAttached;
+    if ((cyclePhase == AUSAttached || cyclePhase == AUSPending) && tick < edgeTick) edgeTick = tick;
+    // Check the old attachment before a detach replaces its timestamp.
+    BOOL clearLit = cyclePhase == AUSAttached && waitingForReset && tick - edgeTick >= deadline;
+    if (clearLit || leaving) waitingForReset = NO;
     BOOL confirmed = NO;
     if (cyclePhase == AUSPending || cyclePhase == AUSActive) {
         // Settle up to the edge before changing power or display state.
@@ -114,7 +121,6 @@ static void sampleCycle(NSDate *now, UIDeviceBatteryState power, float level,
             if (priorOff) pendingDark += dt;
             else pendingLit += dt;
         }
-        uint64_t deadline = (10ULL * NSEC_PER_SEC * scale.denom + scale.numer - 1) / scale.numer;
         if (cyclePhase == AUSPending && tick - edgeTick >= deadline) {
             cyclePhase = AUSActive;
             confirmed = YES;
@@ -127,6 +133,7 @@ static void sampleCycle(NSDate *now, UIDeviceBatteryState power, float level,
     NSDictionary *readings = cycleReadings;
     if (active || plugged) pendingLit = pendingDark = 0;
     if (plugged) {
+        if (reset) { edgeTick = tick; waitingForReset = YES; }
         cyclePhase = AUSAttached;
         cycleReadings = nil;
     } else if (detached && cyclePhase == AUSAttached) {
@@ -138,25 +145,28 @@ static void sampleCycle(NSDate *now, UIDeviceBatteryState power, float level,
     lastCycleTick = tick;
     priorKnown = known && enabled && detached;
     priorOff = off;
-    if (!reset && !confirmed && !lit && !dark) return;
+    NSDictionary *checkpoint = nil;
+    if (cyclePhase == AUSPending) {
+        checkpoint = @{@"cycle":cycleStart, @"pending":@YES, @"edge":@(edgeTick),
+                       @"readings":cycleReadings, @"lit":@(pendingLit), @"dark":@(pendingDark), @"seconds":@0};
+    } else if (reset || clearLit) {
+        checkpoint = @{@"cycle":now, @"attached":@YES, @"edge":@(edgeTick),
+                       @"waiting":@(waitingForReset), @"seconds":@0};
+    }
+    if (!checkpoint && !confirmed && !lit && !dark) return;
     dispatch_async(writer, ^{
         if (!loadSessionStore()) return;
         NSDictionary *prior = store[@"__unplugSession"];
-        // Attachment wins even when this sample also confirms a ten-second detach.
-        if (reset || confirmed || lit) {
-            NSMutableDictionary *row = [(confirmed ? readings : prior) mutableCopy];
-            if (!reset || row) {
-                if (!row) row = [NSMutableDictionary new];
-                if (!reset) row[@"start"] = startDate;
-                double saved = confirmed ? 0 : [prior[@"seconds"] doubleValue];
-                row[@"seconds"] = @(reset ? 0 : saved + lit);
-            }
+        if (confirmed || lit || (clearLit && prior)) {
+            NSMutableDictionary *row = [(confirmed ? readings : prior) mutableCopy] ?: [NSMutableDictionary new];
+            if (!clearLit) row[@"start"] = startDate;
+            row[@"seconds"] = @(clearLit ? 0 : [prior[@"seconds"] doubleValue] + lit);
             store[@"__unplugSession"] = row;
         }
-        if (reset || confirmed || dark) {
+        if (checkpoint) store[@"__screenOff"] = checkpoint;
+        else if (confirmed || dark) {
             double saved = confirmed ? 0 : [store[@"__screenOff"][@"seconds"] doubleValue];
-            store[@"__screenOff"] = @{@"cycle":reset ? now : startDate, @"attached":@(reset),
-                                     @"seconds":@(reset ? 0 : saved + dark)};
+            store[@"__screenOff"] = @{@"cycle":startDate, @"seconds":@(saved + dark)};
         }
         if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save charge timing");
     });
