@@ -129,7 +129,7 @@ static void recordDisplayUsageAt(NSDate *now, BOOL displayOff) {
     BOOL wasOff = usageDisplayOff;
     usageDisplaySample = now;
     usageDisplayOff = displayOff;
-    // Never fill a reboot, suspend, or wall-clock discontinuity gap.
+    // The previous state owns [from, now). Wake only sets the next baseline.
     if (wasOff || elapsed <= 0 || elapsed > 5) return;
     NSDate *identifier = sessionStart;
     NSDate *eligibleFrom = sessionIntervalStart ? [sessionIntervalStart laterDate:from] : nil;
@@ -158,12 +158,17 @@ static void recordDisplayUsageAt(NSDate *now, BOOL displayOff) {
         }
     });
 }
+static void processDisplaySample(NSDate *now, UIDeviceBatteryState power, uint64_t tick, BOOL displayOff) {
+    recordDisplayUsageAt(now, displayOff);
+    sampleDisplayAt(power, tick, displayOff);
+}
 static void sampleDisplay(NSDate *now, UIDeviceBatteryState power) {
     uint64_t state = 1;
-    if (!displayRegistered || notify_get_state(displayToken, &state) != NOTIFY_STATUS_OK) return;
-    BOOL displayOff = state == 0;
-    recordDisplayUsageAt(now, displayOff);
-    sampleDisplayAt(power, mach_continuous_time(), displayOff);
+    if (!displayRegistered || notify_get_state(displayToken, &state) != NOTIFY_STATUS_OK) {
+        usageDisplaySample = nil; // Never bridge an unknown interval as lit.
+        return;
+    }
+    processDisplaySample(now, power, mach_continuous_time(), state == 0);
 }
 
 static void resetPluggedSession(void) {

@@ -33,16 +33,36 @@ int main(void) { @autoreleasepool {
     sessionStart = [base dateByAddingTimeInterval:22];
     sessionIntervalStart = [sessionStart dateByAddingTimeInterval:10];
     store[@"__unplugSession"] = AUSBeginUnplug(sessionStart, .8f, nil);
-    for (int i = 26; i <= 34; i += 4) recordDisplayUsageAt([base dateByAddingTimeInterval:i], i == 34);
-    recordDisplayUsageAt([base dateByAddingTimeInterval:38], NO);
-    recordDisplayUsageAt([base dateByAddingTimeInterval:40], NO);
+    enabled = displayRegistered = YES;
+    mach_timebase_info_data_t scale;
+    mach_timebase_info(&scale);
+    void (^edge)(int, BOOL, double, double) = ^(int t, BOOL off, double use, double sleep) {
+        uint64_t tick = llround((double)t * NSEC_PER_SEC * scale.denom / scale.numer);
+        processDisplaySample([base dateByAddingTimeInterval:t], t < 22 ? UIDeviceBatteryStateCharging : UIDeviceBatteryStateUnplugged, tick, off);
+        dispatch_sync(writer, ^{});
+        assert([store[@"__unplugSession"][@"seconds"] doubleValue] == use);
+        assert(fabs([store[@"__screenOff"][@"seconds"] doubleValue] - sleep) < .00001);
+    };
+    usageDisplaySample = nil;
+    edge(10, NO, 0, 0);
+    edge(22, NO, 0, 0);
+    edge(26, NO, 0, 0);
+    edge(30, NO, 0, 0);
+    edge(34, YES, 2, 0); // gate opened at 32
+    edge(36, YES, 2, 0); // short off intervals buffer until wake
+    edge(38, NO, 2, 4);
+    edge(40, NO, 4, 4);
     recordDetail(@"test.app", [base dateByAddingTimeInterval:38], [base dateByAddingTimeInterval:40], AUSForeground, NO, nil, nil);
     dispatch_sync(writer, ^{});
     assert([store[@"__unplugSession"][@"seconds"] doubleValue] == 4);
-    resetPluggedSession(); sessionStart = sessionIntervalStart = nil;
+    assert(fabs([store[@"__screenOff"][@"seconds"] doubleValue] - 4) < .00001);
+    resetPluggedSession();
+    dispatch_sync(writer, ^{});
+    assert([store[@"__unplugSession"][@"seconds"] doubleValue] == 0);
+    sessionStart = sessionIntervalStart = nil;
     recordDisplayUsageAt([base dateByAddingTimeInterval:42], NO);
     dispatch_sync(writer, ^{});
     assert([store[@"__unplugSession"][@"seconds"] doubleValue] == 0);
     assert([store[@"__appHistory"][@"days"][@"2027-01-01"][@"display"] doubleValue] == 20);
-    puts("PASS display usage: dates, screen-off, gaps, unplug deadline, no duplicate app time and charging reset");
+    puts("PASS display usage: dates, off exclusion, gaps, unplug deadline, no duplicate app time and charging reset");
 } return 0; }
