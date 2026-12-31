@@ -50,9 +50,9 @@ int main(void) { @autoreleasepool {
     edge(34, YES, 12, 0);
     edge(36, YES, 12, 2);
     edge(38, NO, 12, 4);
-    edge(40, NO, 14, 0);
+    edge(40, NO, 14, 4);
     recordDetail(@"test.app", [base dateByAddingTimeInterval:38], [base dateByAddingTimeInterval:40], AUSForeground, NO, nil, nil);
-    edge(42, NO, 14, 0);
+    edge(42, NO, 14, 4);
     assert([store[@"__appHistory"][@"days"][@"2027-01-01"][@"display"] doubleValue] == 20);
     puts("PASS display usage: dates, off exclusion, gaps, unplug deadline, no duplicate app time and charging reset");
 } return 0; }

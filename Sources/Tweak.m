@@ -106,13 +106,13 @@ static void sampleCycle(NSDate *now, UIDeviceBatteryState power, float level,
     BOOL plugged = power == UIDeviceBatteryStateCharging || power == UIDeviceBatteryStateFull;
     BOOL detached = power == UIDeviceBatteryStateUnplugged;
     chargeObservation = AUSObserveCharge(chargeObservation, power, level, tick * unit);
-    BOOL reset = plugged && cyclePhase != AUSAttached;
+    BOOL attaching = plugged && cyclePhase != AUSAttached;
     uint64_t deadline = (10ULL * NSEC_PER_SEC * scale.denom + scale.numer - 1) / scale.numer;
     BOOL leaving = detached && cyclePhase == AUSAttached;
     if ((cyclePhase == AUSAttached || cyclePhase == AUSPending) && tick < edgeTick) edgeTick = tick;
     // Check the old attachment before a detach replaces its timestamp.
-    BOOL clearLit = cyclePhase == AUSAttached && waitingForReset && tick - edgeTick >= deadline;
-    if (clearLit || leaving) waitingForReset = NO;
+    BOOL clearBoth = cyclePhase == AUSAttached && waitingForReset && tick - edgeTick >= deadline;
+    if (clearBoth || leaving) waitingForReset = NO;
     BOOL confirmed = NO;
     if (cyclePhase == AUSPending || cyclePhase == AUSActive) {
         // Settle up to the edge before changing power or display state.
@@ -128,12 +128,12 @@ static void sampleCycle(NSDate *now, UIDeviceBatteryState power, float level,
     }
     BOOL active = cyclePhase == AUSActive;
     double lit = active ? pendingLit : 0;
-    double dark = active && !plugged ? pendingDark : 0;
+    double dark = active ? pendingDark : 0;
     NSDate *startDate = cycleStart;
     NSDictionary *readings = cycleReadings;
     if (active || plugged) pendingLit = pendingDark = 0;
     if (plugged) {
-        if (reset) { edgeTick = tick; waitingForReset = YES; }
+        if (attaching) { edgeTick = tick; waitingForReset = YES; }
         cyclePhase = AUSAttached;
         cycleReadings = nil;
     } else if (detached && cyclePhase == AUSAttached) {
@@ -148,25 +148,27 @@ static void sampleCycle(NSDate *now, UIDeviceBatteryState power, float level,
     NSDictionary *checkpoint = nil;
     if (cyclePhase == AUSPending) {
         checkpoint = @{@"cycle":cycleStart, @"pending":@YES, @"edge":@(edgeTick),
-                       @"readings":cycleReadings, @"lit":@(pendingLit), @"dark":@(pendingDark), @"seconds":@0};
-    } else if (reset || clearLit) {
+                       @"readings":cycleReadings, @"lit":@(pendingLit), @"dark":@(pendingDark)};
+    } else if (attaching || clearBoth) {
         checkpoint = @{@"cycle":now, @"attached":@YES, @"edge":@(edgeTick),
-                       @"waiting":@(waitingForReset), @"seconds":@0};
+                       @"waiting":@(waitingForReset)};
     }
     if (!checkpoint && !confirmed && !lit && !dark) return;
     dispatch_async(writer, ^{
         if (!loadSessionStore()) return;
         NSDictionary *prior = store[@"__unplugSession"];
-        if (confirmed || lit || (clearLit && prior)) {
+        if (confirmed || lit || (clearBoth && prior)) {
             NSMutableDictionary *row = [(confirmed ? readings : prior) mutableCopy] ?: [NSMutableDictionary new];
-            if (!clearLit) row[@"start"] = startDate;
-            row[@"seconds"] = @(clearLit ? 0 : [prior[@"seconds"] doubleValue] + lit);
+            if (!clearBoth) row[@"start"] = startDate;
+            row[@"seconds"] = @(clearBoth ? 0 : [prior[@"seconds"] doubleValue] + lit);
             store[@"__unplugSession"] = row;
         }
-        if (checkpoint) store[@"__screenOff"] = checkpoint;
-        else if (confirmed || dark) {
-            double saved = confirmed ? 0 : [store[@"__screenOff"][@"seconds"] doubleValue];
-            store[@"__screenOff"] = @{@"cycle":startDate, @"seconds":@(saved + dark)};
+        if (checkpoint || confirmed || dark) {
+            // Pending intervals stay separate from already confirmed seconds.
+            NSMutableDictionary *offRow = [checkpoint mutableCopy] ?: [@{@"cycle":startDate} mutableCopy];
+            double saved = [store[@"__screenOff"][@"seconds"] doubleValue];
+            offRow[@"seconds"] = @(clearBoth ? 0 : saved + dark);
+            store[@"__screenOff"] = offRow;
         }
         if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save charge timing");
     });

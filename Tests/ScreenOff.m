@@ -37,33 +37,36 @@ int main(void) { @autoreleasepool {
     at(u, 18, YES, 0, 0);
     at(u, 22, NO, 0, 0);
     at(u, 25, NO, 6, 4);
-    at(c, 27, YES, 8, 0);
+    at(c, 27, YES, 8, 4);
     reload();
-    at(UIDeviceBatteryStateFull, 32, NO, 8, 0);
-    at(u, 36.9, NO, 8, 0); // 9.9s: retain
-    at(u, 40.9, YES, 8, 0);
+    at(UIDeviceBatteryStateFull, 32, NO, 8, 4);
+    at(u, 36.9, NO, 8, 4); // 9.9s: retain
+    at(u, 40.9, YES, 8, 4);
     reload();
-    at(u, 40.9, YES, 8, 0);
-    at(u, 46.9, NO, 12, 6);
-    at(c, 48.9, NO, 14, 0);
-    at(u, 56, YES, 14, 0); // second short charge
-    at(c, 58, NO, 14, 0); // discard short detach
-    at(u, 66, NO, 14, 0);
-    at(u, 76, YES, 24, 0);
+    at(u, 40.9, YES, 8, 4);
+    at(u, 46.9, NO, 12, 10);
+    at(c, 48.9, NO, 14, 10);
+    at(u, 56, YES, 14, 10); // second short charge
+    at(c, 58, NO, 14, 10); // discard short detach
+    at(u, 66, NO, 14, 10);
+    at(u, 76, YES, 24, 10);
     reload();
-    at(u, 100, YES, 24, 0);
-    at(u, 103, NO, 24, 3);
-    at(c, 105, NO, 26, 0);
+    at(u, 100, YES, 24, 10);
+    at(u, 103, NO, 24, 13);
+    at(c, 105, NO, 26, 13);
     reload();
-    at(c, 114.9, NO, 26, 0);
+    at(c, 114.9, NO, 26, 13);
     at(u, 115, NO, 0, 0); // first deadline sample is detach
     at(u, 125, YES, 10, 0);
-    at(c, 126, NO, 10, 0);
+    at(c, 126, NO, 10, 1); // settle last second of darkness
+    at(c, 135.9, YES, 10, 1);
     at(UIDeviceBatteryStateFull, 136, NO, 0, 0);
     reload();
     at(c, 150, NO, 0, 0);
     at(u, 151, NO, 0, 0);
-    at(c, 161, NO, 10, 0);
+    at(u, 155, YES, 0, 0);
+    at(c, 161, NO, 4, 6);
+    reload();
     at(u, 172, NO, 0, 0); // long attachment without intermediate samples
     at(u, 182, YES, 10, 0);
     assert(fabs([store[@"__unplugSession"][@"batteryLevel"] doubleValue] - .12) < .00001);

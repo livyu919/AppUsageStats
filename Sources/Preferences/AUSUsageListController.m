@@ -312,7 +312,7 @@ static NSString *AUSBatteryDropText(NSDictionary *record) {
     _todayHistory = [today isKindOfClass:NSDictionary.class] ? today : nil;
     NSDateComponents *day = [AUSCalendar() components:NSCalendarUnitWeekday | NSCalendarUnitDay fromDate:now];
     NSDictionary *session = _records[@"__unplugSession"];
-    _unpluggedDetail = @"暂无拔线记录\n拔线满 10 秒后从拔线时开始计时。接电立即清零息屏时长，连续接电满 10 秒才清零亮屏时长。";
+    _unpluggedDetail = @"暂无拔线记录\n拔线满 10 秒后从拔线时开始计时。接电时两项计时暂停，连续接电满 10 秒后同时清零。";
     if ([session isKindOfClass:NSDictionary.class]) {
         NSDate *start = session[@"start"];
         NSNumber *seconds = session[@"seconds"];
