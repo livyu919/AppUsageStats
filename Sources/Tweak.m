@@ -131,8 +131,14 @@ static void recordDisplayUsageAt(NSDate *now, BOOL displayOff) {
     usageDisplayOff = displayOff;
     // Never fill a reboot, suspend, or wall-clock discontinuity gap.
     if (wasOff || elapsed <= 0 || elapsed > 5) return;
+    NSDate *identifier = sessionStart;
+    NSDate *eligibleFrom = sessionIntervalStart ? [sessionIntervalStart laterDate:from] : nil;
     dispatch_async(writer, ^{
         if (!loadSessionStore()) return;
+        if (identifier && eligibleFrom && [eligibleFrom compare:now] == NSOrderedAscending) {
+            NSDictionary *prior = store[@"__unplugSession"];
+            store[@"__unplugSession"] = AUSAccumulateUnplug(prior, identifier, eligibleFrom, now, [prior[@"batteryLevel"] floatValue]);
+        }
         NSCalendar *calendar = AUSCalendar();
         for (NSDate *cursor = from; [cursor compare:now] == NSOrderedAscending;) {
             NSDate *midnight = [calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:[calendar startOfDayForDate:cursor] options:0];
@@ -152,18 +158,23 @@ static void recordDisplayUsageAt(NSDate *now, BOOL displayOff) {
         }
     });
 }
-static void sampleDisplay(float batteryLevel) {
-    (void)batteryLevel;
+static void sampleDisplay(NSDate *now, UIDeviceBatteryState power) {
     uint64_t state = 1;
     if (!displayRegistered || notify_get_state(displayToken, &state) != NOTIFY_STATUS_OK) return;
     BOOL displayOff = state == 0;
-    recordDisplayUsageAt(NSDate.date, displayOff);
-    sampleDisplayAt(UIDevice.currentDevice.batteryState, mach_continuous_time(), displayOff);
+    recordDisplayUsageAt(now, displayOff);
+    sampleDisplayAt(power, mach_continuous_time(), displayOff);
 }
 
-static void updateSession(NSDate *identifier, NSDate *from, NSDate *to) {
-    float batteryLevel = [store[@"__unplugSession"][@"batteryLevel"] floatValue];
-    store[@"__unplugSession"] = AUSAccumulateUnplug(store[@"__unplugSession"], identifier, from, to, batteryLevel);
+static void resetPluggedSession(void) {
+    dispatch_async(writer, ^{
+        if (!loadSessionStore()) return;
+        NSMutableDictionary *prior = [store[@"__unplugSession"] mutableCopy];
+        if (![prior[@"seconds"] doubleValue]) return;
+        prior[@"seconds"] = @0;
+        store[@"__unplugSession"] = prior;
+        if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot reset unplug session");
+    });
 }
 
 typedef NS_ENUM(NSInteger, AUSUsageKind) { AUSForeground, AUSPlayback, AUSBackground, AUSMemoryExit };
@@ -176,13 +187,8 @@ static void recordDetail(NSString *bid, NSDate *from, NSDate *to, AUSUsageKind k
         if ([from isEqual:to]) useDate = nil;
         else if (useDate && [useDate compare:from] == NSOrderedAscending) useDate = from;
     }
-    NSDate *identifier = sessionStart;
-    NSDate *boundary = sessionIntervalStart;
     dispatch_async(writer, ^{
         if (!loadSessionStore()) return;
-        if (kind == AUSForeground && identifier && boundary) {
-            updateSession(identifier, [boundary laterDate:from], to);
-        }
         [store removeObjectForKey:@"__dailyLeaders"];
         prepareHistory(store, AUSPeriodKeys(to));
         NSMutableDictionary *history = [store[AUSHistoryKey] mutableCopy];
@@ -436,11 +442,11 @@ static void sampleApplications(NSDate *now, double tick, float batteryLevel) {
     sampleBatteryDrops(frontID, residentPIDs, now, continuous, enabled ? batteryLevel : -1.f);
 }
 static void sample(void) {
-    sampleDisplay(UIDevice.currentDevice.batteryLevel);
     NSDate *now = NSDate.date;
     double tick = NSProcessInfo.processInfo.systemUptime;
     UIDevice *device = UIDevice.currentDevice;
     UIDeviceBatteryState state = device.batteryState;
+    sampleDisplay(now, state);
     float level = device.batteryLevel;
     AUSPowerPhase next = AUSNextPowerPhase(powerPhase, state, level);
     // Only an attachment observed by this SpringBoard can arm a new session.
@@ -448,6 +454,7 @@ static void sample(void) {
     static AUSPowerPhase observedPhase = AUSWaiting;
     AUSPowerPhase nextObserved = AUSNextPowerPhase(observedPhase, state, level);
     BOOL observedUnplug = observedPhase == AUSPlugged && nextObserved == AUSCounting;
+    if ((state == UIDeviceBatteryStateCharging || state == UIDeviceBatteryStateFull) && observedPhase != AUSPlugged) resetPluggedSession();
     observedPhase = nextObserved;
     static NSDictionary *chargeObservation;
     static mach_timebase_info_data_t chargeScale;
@@ -556,7 +563,7 @@ static void aus_init(void) {
         for (NSString *name in @[UIDeviceBatteryStateDidChangeNotification, UIDeviceBatteryLevelDidChangeNotification]) {
             [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note){ sample(); }];
         }
-        displayRegistered = notify_register_dispatch("com.apple.iokit.hid.displayStatus", &displayToken, dispatch_get_main_queue(), ^(int unused){ (void)unused; sampleDisplay(UIDevice.currentDevice.batteryLevel); }) == NOTIFY_STATUS_OK;
+        displayRegistered = notify_register_dispatch("com.apple.iokit.hid.displayStatus", &displayToken, dispatch_get_main_queue(), ^(int unused){ (void)unused; sampleDisplay(NSDate.date, UIDevice.currentDevice.batteryState); }) == NOTIFY_STATUS_OK;
         readSetting(); dispatch_resume(timer);
     });
 }
