@@ -312,13 +312,13 @@ static NSString *AUSBatteryDropText(NSDictionary *record) {
     _todayHistory = [today isKindOfClass:NSDictionary.class] ? today : nil;
     NSDateComponents *day = [AUSCalendar() components:NSCalendarUnitWeekday | NSCalendarUnitDay fromDate:now];
     NSDictionary *session = _records[@"__unplugSession"];
-    _unpluggedDetail = @"暂无拔线记录\n电量达到 30% 后拔线，前 10 秒不计入使用时长。";
+    _unpluggedDetail = @"暂无拔线记录\n拔线满 10 秒后从拔线时开始计时，充电时暂停。";
     if ([session isKindOfClass:NSDictionary.class]) {
         NSDate *start = session[@"start"];
         NSNumber *seconds = session[@"seconds"];
         if ([start isKindOfClass:NSDate.class] && [seconds isKindOfClass:NSNumber.class] && isfinite(seconds.doubleValue) && seconds.doubleValue >= 0) {
             NSString *when = [NSDateFormatter localizedStringFromDate:start dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle];
-            _unpluggedDetail = [NSString stringWithFormat:@"本次拔线后亮屏使用 %@\n充电前电量 %@\n本次拔线后显示电量 %@\n最近一次拔线 %@", AUSUnplugDuration(AUSUnplugSeconds(session, AUSUnplugBoundary(now))), AUSBatteryPercentage(session[AUSChargeStartLevelKey]), AUSBatteryPercentage(session[@"batteryLevel"]), when];
+            _unpluggedDetail = [NSString stringWithFormat:@"拔线后累计亮屏使用 %@\n充电前电量 %@\n本次拔线后显示电量 %@\n最近一次拔线 %@", AUSUnplugDuration(seconds.doubleValue), AUSBatteryPercentage(session[AUSChargeStartLevelKey]), AUSBatteryPercentage(session[@"batteryLevel"]), when];
         }
     }
     memset(_averages, 0, sizeof(_averages));

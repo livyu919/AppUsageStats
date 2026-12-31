@@ -46,7 +46,7 @@ static NSTimeInterval lastTick;
 // Writer queue only. Retain dirty data on a transient write failure.
 static NSMutableDictionary *store;
 
-static NSDate *sessionStart, *sessionIntervalStart;
+
 
 static BOOL loadSessionStore(void) {
     if (store) return YES;
@@ -63,59 +63,89 @@ static BOOL loadSessionStore(void) {
 static int displayToken;
 static BOOL displayRegistered;
 #import "AUSUnplugDay.h"
-// Main queue: elapsed time includes device sleep and ignores wall-clock adjustments.
-typedef NS_ENUM(NSUInteger, AUSDisplayPhase) {
-    AUSDisplayIdle, AUSAttachPending, AUSAttachConfirmed, AUSDetachPending, AUSDetachConfirmed
-};
-// Persist system display-on time independently of per-app foreground details.
 static BOOL usageDisplayOff = YES;
 static NSDate *usageDisplaySample;
-static void sampleDisplayAt(UIDeviceBatteryState power, uint64_t tick, BOOL displayOff) {
-    static AUSDisplayPhase phase;
-    static uint64_t edge, last;
-    static BOOL armed, wasOff;
-    static double buffered;
+
+// Main queue. Keep the charge card independent of the app-level battery gate.
+typedef NS_ENUM(NSUInteger, AUSCyclePhase) { AUSIdle, AUSAttached, AUSPending, AUSActive };
+static AUSCyclePhase cyclePhase;
+static NSDate *cycleStart;
+static NSDictionary *cycleReadings, *chargeObservation;
+static uint64_t edgeTick, lastCycleTick;
+static BOOL priorKnown, priorOff;
+static double pendingLit, pendingDark;
+
+static void restoreCycle(NSDictionary *off, NSDictionary *usage) {
+    priorKnown = NO;
+    pendingLit = pendingDark = 0;
+    cycleReadings = chargeObservation = nil;
+    cycleStart = usage[@"start"];
+    if ([off[@"attached"] boolValue]) {
+        cyclePhase = AUSAttached;
+        chargeObservation = @{@"attached":@YES};
+    }
+    else if ([cycleStart isKindOfClass:NSDate.class]) cyclePhase = AUSActive;
+    else cyclePhase = AUSIdle;
+}
+
+static void sampleCycle(NSDate *now, UIDeviceBatteryState power, float level,
+                        uint64_t tick, BOOL known, BOOL off) {
     static mach_timebase_info_data_t scale;
     if (!scale.denom) mach_timebase_info(&scale);
     double unit = (double)scale.numer / scale.denom / 1e9;
     BOOL plugged = power == UIDeviceBatteryStateCharging || power == UIDeviceBatteryStateFull;
     BOOL detached = power == UIDeviceBatteryStateUnplugged;
-    BOOL reset = NO, confirmed = NO;
-    double delta = 0;
-    if (wasOff) buffered += (tick - last) * unit;
-    // Settle the preceding interval first: an edge can be the first sample at the deadline.
-    uint64_t tenSeconds = (10ULL * NSEC_PER_SEC * scale.denom + scale.numer - 1) / scale.numer;
-    if ((phase == AUSAttachPending || phase == AUSDetachPending) && tick - edge >= tenSeconds) {
-        if (phase == AUSAttachPending) { phase = AUSAttachConfirmed; reset = YES; }
-        else { phase = AUSDetachConfirmed; confirmed = YES; }
+    chargeObservation = AUSObserveCharge(chargeObservation, power, level, tick * unit);
+    BOOL reset = plugged && cyclePhase != AUSAttached;
+    BOOL confirmed = NO;
+    if (cyclePhase == AUSPending || cyclePhase == AUSActive) {
+        // Settle up to the edge before changing power or display state.
+        if (priorKnown && tick >= lastCycleTick) {
+            double dt = (tick - lastCycleTick) * unit;
+            if (priorOff) pendingDark += dt;
+            else pendingLit += dt;
+        }
+        uint64_t deadline = (10ULL * NSEC_PER_SEC * scale.denom + scale.numer - 1) / scale.numer;
+        if (cyclePhase == AUSPending && tick - edgeTick >= deadline) {
+            cyclePhase = AUSActive;
+            confirmed = YES;
+        }
     }
-    BOOL off = detached && armed && enabled && displayRegistered && displayOff;
-    if (phase == AUSDetachConfirmed && (confirmed || !off || buffered >= 60)) {
-        delta = buffered; buffered = 0;
-    }
+    BOOL active = cyclePhase == AUSActive;
+    double lit = active ? pendingLit : 0;
+    double dark = active && !plugged ? pendingDark : 0;
+    NSDate *startDate = cycleStart;
+    NSDictionary *readings = cycleReadings;
+    if (active || plugged) pendingLit = pendingDark = 0;
     if (plugged) {
-        if (phase != AUSAttachPending && phase != AUSAttachConfirmed) {
-            phase = AUSAttachPending; edge = tick; buffered = 0;
-        }
-        armed = YES;
-    } else if (detached && armed) {
-        if (phase != AUSDetachPending && phase != AUSDetachConfirmed) {
-            phase = AUSDetachPending; edge = tick;
-        }
-    } else { phase = AUSDisplayIdle; buffered = 0; }
-    last = tick; wasOff = off;
-    if (reset || confirmed || delta > 0) {
-        NSDate *stamp = NSDate.date;
-        dispatch_async(writer, ^{
-            if (!loadSessionStore()) return;
-            NSDictionary *prior = store[@"__screenOff"];
-            NSDate *cycle = reset ? stamp : prior[@"cycle"];
-            if (!cycle && confirmed) cycle = stamp;
-            if (!cycle) return;
-            store[@"__screenOff"] = @{@"cycle":cycle, @"seconds":@(reset ? 0 : [prior[@"seconds"] doubleValue] + delta)};
-            if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save screen-off time");
-        });
+        cyclePhase = AUSAttached;
+        cycleReadings = nil;
+    } else if (detached && cyclePhase == AUSAttached) {
+        cyclePhase = AUSPending;
+        edgeTick = tick;
+        cycleStart = now;
+        cycleReadings = AUSBeginUnplug(now, level, chargeObservation[AUSChargeStartLevelKey]);
     }
+    lastCycleTick = tick;
+    priorKnown = known && enabled && detached;
+    priorOff = off;
+    if (!reset && !confirmed && !lit && !dark) return;
+    dispatch_async(writer, ^{
+        if (!loadSessionStore()) return;
+        NSDictionary *prior = store[@"__unplugSession"];
+        if (confirmed || lit) {
+            NSMutableDictionary *row = [(confirmed ? readings : prior) mutableCopy] ?: [NSMutableDictionary new];
+            row[@"start"] = startDate;
+            row[@"seconds"] = @([prior[@"seconds"] doubleValue] + lit);
+            store[@"__unplugSession"] = row;
+        }
+        if (reset || confirmed || dark) {
+            double saved = confirmed ? 0 : [store[@"__screenOff"][@"seconds"] doubleValue];
+            store[@"__screenOff"] = @{@"cycle":reset ? now : startDate, @"attached":@(reset),
+                                     @"seconds":@(reset ? 0 : saved + dark)};
+        }
+        if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save charge timing");
+    });
 }
 
 static void recordDisplayUsageAt(NSDate *now, BOOL displayOff) {
@@ -131,14 +161,8 @@ static void recordDisplayUsageAt(NSDate *now, BOOL displayOff) {
     usageDisplayOff = displayOff;
     // The previous state owns [from, now). Wake only sets the next baseline.
     if (wasOff || elapsed <= 0 || elapsed > 5) return;
-    NSDate *identifier = sessionStart;
-    NSDate *eligibleFrom = sessionIntervalStart ? [sessionIntervalStart laterDate:from] : nil;
     dispatch_async(writer, ^{
         if (!loadSessionStore()) return;
-        if (identifier && eligibleFrom && [eligibleFrom compare:now] == NSOrderedAscending) {
-            NSDictionary *prior = store[@"__unplugSession"];
-            store[@"__unplugSession"] = AUSAccumulateUnplug(prior, identifier, eligibleFrom, now, [prior[@"batteryLevel"] floatValue]);
-        }
         NSCalendar *calendar = AUSCalendar();
         for (NSDate *cursor = from; [cursor compare:now] == NSOrderedAscending;) {
             NSDate *midnight = [calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:[calendar startOfDayForDate:cursor] options:0];
@@ -158,28 +182,12 @@ static void recordDisplayUsageAt(NSDate *now, BOOL displayOff) {
         }
     });
 }
-static void processDisplaySample(NSDate *now, UIDeviceBatteryState power, uint64_t tick, BOOL displayOff) {
-    recordDisplayUsageAt(now, displayOff);
-    sampleDisplayAt(power, tick, displayOff);
-}
 static void sampleDisplay(NSDate *now, UIDeviceBatteryState power) {
     uint64_t state = 1;
-    if (!displayRegistered || notify_get_state(displayToken, &state) != NOTIFY_STATUS_OK) {
-        usageDisplaySample = nil; // Never bridge an unknown interval as lit.
-        return;
-    }
-    processDisplaySample(now, power, mach_continuous_time(), state == 0);
-}
-
-static void resetPluggedSession(void) {
-    dispatch_async(writer, ^{
-        if (!loadSessionStore()) return;
-        NSMutableDictionary *prior = [store[@"__unplugSession"] mutableCopy];
-        if (![prior[@"seconds"] doubleValue]) return;
-        prior[@"seconds"] = @0;
-        store[@"__unplugSession"] = prior;
-        if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot reset unplug session");
-    });
+    BOOL known = displayRegistered && notify_get_state(displayToken, &state) == NOTIFY_STATUS_OK;
+    sampleCycle(now, power, UIDevice.currentDevice.batteryLevel, mach_continuous_time(), known, state == 0);
+    if (known) recordDisplayUsageAt(now, state == 0);
+    else usageDisplaySample = nil;
 }
 
 typedef NS_ENUM(NSInteger, AUSUsageKind) { AUSForeground, AUSPlayback, AUSBackground, AUSMemoryExit };
@@ -454,45 +462,18 @@ static void sample(void) {
     sampleDisplay(now, state);
     float level = device.batteryLevel;
     AUSPowerPhase next = AUSNextPowerPhase(powerPhase, state, level);
-    // Only an attachment observed by this SpringBoard can arm a new session.
-    // The persisted phase still serves the other timers and session recovery.
-    static AUSPowerPhase observedPhase = AUSWaiting;
-    AUSPowerPhase nextObserved = AUSNextPowerPhase(observedPhase, state, level);
-    BOOL observedUnplug = observedPhase == AUSPlugged && nextObserved == AUSCounting;
-    if ((state == UIDeviceBatteryStateCharging || state == UIDeviceBatteryStateFull) && observedPhase != AUSPlugged) resetPluggedSession();
-    observedPhase = nextObserved;
-    static NSDictionary *chargeObservation;
-    static mach_timebase_info_data_t chargeScale;
-    if (!chargeScale.denom) mach_timebase_info(&chargeScale);
-    double chargeTick = (double)mach_continuous_time() * chargeScale.numer / chargeScale.denom / 1e9;
-    chargeObservation = AUSObserveCharge(chargeObservation, state, level, chargeTick);
-    if (observedUnplug) {
-        sessionStart = now;
-        NSDate *identifier = sessionStart;
-        NSNumber *chargeStartLevel = chargeObservation[AUSChargeStartLevelKey];
-        dispatch_async(writer, ^{
-            if (!loadSessionStore()) return;
-            store[@"__unplugSession"] = AUSBeginUnplug(identifier, level, chargeStartLevel);
-            if (![store writeToFile:AUSStatsPath atomically:YES]) os_log_error(logger,"Cannot save unplug session");
-        });
-    }
-    BOOL sessionEligible = sessionStart && state == UIDeviceBatteryStateUnplugged && next == AUSCounting && level >= .30f && level <= 1;
-    if (sessionEligible && !sessionIntervalStart) sessionIntervalStart = [[sessionStart dateByAddingTimeInterval:10] laterDate:now];
     BOOL eligible = next == AUSCounting && state == UIDeviceBatteryStateUnplugged;
-    closingPowerInterval = (countingTime && !eligible) || (sessionIntervalStart && !sessionEligible);
+    closingPowerInterval = countingTime && !eligible;
     if (eligible && !countingTime) {
         countingSince = now;
         countingTime = YES;
     }
     sampleApplications(now, tick, state == UIDeviceBatteryStateUnplugged ? level : -1.0f);
     playbackAt(now,tick,enabled ? musicPlayer() : nil);
-    if (!sessionEligible) sessionIntervalStart = nil;
-    if (next == AUSPlugged || next == AUSRejected) sessionStart = nil;
     countingTime = eligible;
     closingPowerInterval = NO;
     if (next != powerPhase) {
         powerPhase = next;
-        CFPreferencesSetAppValue(CFSTR("UnplugSessionStart"), (__bridge CFDateRef)sessionStart, CFSTR("com.test.appusagestats"));
         CFPreferencesSetAppValue(CFSTR("TimingPowerPhase"), (__bridge CFNumberRef)@(next), CFSTR("com.test.appusagestats"));
         CFPreferencesAppSynchronize(CFSTR("com.test.appusagestats"));
     }
@@ -563,8 +544,8 @@ static void aus_init(void) {
         Boolean valid = false;
         CFIndex saved = CFPreferencesGetAppIntegerValue(CFSTR("TimingPowerPhase"), CFSTR("com.test.appusagestats"), &valid);
         powerPhase = valid && saved >= AUSWaiting && saved <= AUSCounting ? (AUSPowerPhase)saved : AUSWaiting;
-        id restored = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("UnplugSessionStart"), CFSTR("com.test.appusagestats")));
-        if (powerPhase == AUSCounting && [restored isKindOfClass:NSDate.class]) sessionStart = restored;
+        dispatch_sync(writer, ^{ loadSessionStore(); });
+        restoreCycle(store[@"__screenOff"], store[@"__unplugSession"]);
         for (NSString *name in @[UIDeviceBatteryStateDidChangeNotification, UIDeviceBatteryLevelDidChangeNotification]) {
             [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note){ sample(); }];
         }
