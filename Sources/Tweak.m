@@ -65,23 +65,21 @@ static BOOL displayRegistered;
 #import "AUSUnplugDay.h"
 // Main queue: elapsed time includes device sleep and ignores wall-clock adjustments.
 static uint64_t offSince;
-static void sampleDisplay(float batteryLevel) {
+static void sampleDisplayAt(UIDeviceBatteryState power, uint64_t tick, BOOL displayOff) {
     static BOOL sawPower, pendingUnplug, validCycle;
     static uint64_t unplugSince;
-    UIDeviceBatteryState power = UIDevice.currentDevice.batteryState;
     BOOL unplugged = power == UIDeviceBatteryStateUnplugged;
-    uint64_t tick = mach_continuous_time(), state = 1;
     static mach_timebase_info_data_t scale;
     if (!scale.denom) mach_timebase_info(&scale);
     double sinceUnplug = unplugSince ? (double)(tick - unplugSince) * scale.numer / scale.denom / 1e9 : 0;
     if (power == UIDeviceBatteryStateCharging || power == UIDeviceBatteryStateFull) {
-        sawPower = (pendingUnplug || validCycle) ? batteryLevel > .20f : (sawPower || batteryLevel > .20f);
+        sawPower = YES;
         pendingUnplug = NO; unplugSince = 0; validCycle = NO; offSince = 0;
     }
     if (unplugged && sawPower && !pendingUnplug) { pendingUnplug = YES; unplugSince = tick; }
     BOOL confirmed = unplugged && pendingUnplug && sinceUnplug >= 10.0;
     NSDate *boundary = confirmed && !validCycle ? NSDate.date : nil;
-    BOOL off = enabled && (validCycle || confirmed) && unplugged && batteryLevel > .20f && displayRegistered && notify_get_state(displayToken, &state) == NOTIFY_STATUS_OK && state == 0;
+    BOOL off = enabled && (validCycle || confirmed) && unplugged && displayRegistered && displayOff;
     if (boundary) { validCycle = YES; if (off) offSince = unplugSince; }
     double elapsed = offSince ? (double)(tick - offSince) * scale.numer / scale.denom / 1e9 : 0;
     BOOL flush = offSince && (!off || elapsed >= 60);
@@ -98,6 +96,13 @@ static void sampleDisplay(float batteryLevel) {
     }
     if (!off) offSince = 0;
     else if (!offSince || flush) offSince = tick;
+}
+
+static void sampleDisplay(float batteryLevel) {
+    (void)batteryLevel;
+    uint64_t state = 1;
+    BOOL displayOff = displayRegistered && notify_get_state(displayToken, &state) == NOTIFY_STATUS_OK && state == 0;
+    sampleDisplayAt(UIDevice.currentDevice.batteryState, mach_continuous_time(), displayOff);
 }
 
 static void updateSession(NSDate *identifier, NSDate *from, NSDate *to) {
